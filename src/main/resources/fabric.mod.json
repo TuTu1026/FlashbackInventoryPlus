@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "flashback_inventory_plus",
+  "version": "${version}",
+  "name": "FlashbackInventoryPlus",
+  "description": "Flashback addon: records every GUI the player opens and re-opens the real screens during replay, so JEI/AppleSkin/mod overlays come back exactly as they were.",
+  "authors": [
+    "FlashbackInventory+ contributors"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.flashbackinventoryplus.FlashbackInventoryPlus"
+    ]
+  },
+  "mixins": [
+    "flashback_inventory_plus.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": ">=1.21 <=1.21.1",
+    "java": ">=21",
+    "fabric-api": "*",
+    "flashback": ">=0.39.0"
+  },
+  "suggests": {
+    "jei": "*",
+    "appleskin": "*"
+  }
+}

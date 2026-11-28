@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.flashbackinventoryplus.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AbstractContainerMenuAccessor",
+    "AbstractContainerScreenAccessor",
+    "GuiMixin",
+    "KeyboardMixin",
+    "MouseMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

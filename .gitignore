@@ -1,0 +1,34 @@
+# --- Gradle / build output ------------------------------------------------
+.gradle/
+build/
+out/
+run/
+logs/
+
+# --- compiled classes / archives -----------------------------------------
+*.class
+*.jar
+# the wrapper jar must stay tracked, otherwise a fresh clone cannot build
+!gradle/wrapper/gradle-wrapper.jar
+
+# --- logs / crash dumps ---------------------------------------------------
+*.log
+hs_err_pid*
+replay_pid*
+*.zip
+
+# --- local only artefacts -------------------------------------------------
+# reference Flashback jar (~200 MB) stays out of git
+libs/
+dev-libs/
+
+# --- IDE ------------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# --- OS -------------------------------------------------------------------
+Thumbs.db
+.DS_Store
+desktop.ini
