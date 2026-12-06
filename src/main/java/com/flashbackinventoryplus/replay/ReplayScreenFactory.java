@@ -5,6 +5,8 @@ import com.flashbackinventoryplus.data.OfferData;
 import com.flashbackinventoryplus.data.SlotData;
 import com.flashbackinventoryplus.record.StateCapture;
 import com.flashbackinventoryplus.store.GuiState;
+import com.flashbackinventoryplus.store.ReplayGuiStore;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
@@ -21,6 +23,8 @@ import net.minecraft.client.gui.screens.inventory.EnchantmentScreen;
 import net.minecraft.client.gui.screens.inventory.FurnaceScreen;
 import net.minecraft.client.gui.screens.inventory.GrindstoneScreen;
 import net.minecraft.client.gui.screens.inventory.HopperScreen;
+import net.minecraft.client.gui.screens.inventory.HorseInventoryScreen;
+import net.minecraft.client.gui.screens.inventory.LecternScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.inventory.LoomScreen;
 import net.minecraft.client.gui.screens.inventory.MerchantScreen;
@@ -34,6 +38,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.BeaconMenu;
@@ -48,6 +53,7 @@ import net.minecraft.world.inventory.EnchantmentMenu;
 import net.minecraft.world.inventory.FurnaceMenu;
 import net.minecraft.world.inventory.GrindstoneMenu;
 import net.minecraft.world.inventory.HopperMenu;
+import net.minecraft.world.inventory.HorseInventoryMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.LoomMenu;
 import net.minecraft.world.inventory.MenuType;
@@ -57,6 +63,15 @@ import net.minecraft.world.inventory.SmokerMenu;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 /**
  * Rebuilds the real client Screen that was open while recording, with a real menu whose slots
@@ -94,7 +109,7 @@ public final class ReplayScreenFactory {
             applyData(menu, state);
         }
 
-        Screen screen = buildScreen(screenType, state.screenClass, menu, player, inventory, state.title);
+        Screen screen = buildScreen(screenType, state.screenClass, menu, player, inventory, state.title, state);
         if (screen == null) {
             if (menu != null) {
                 screen = new ReplayShimScreen(menu, inventory, Component.literal(state.title));
@@ -165,8 +180,12 @@ public final class ReplayScreenFactory {
             if (menuType == AnvilMenu.class) {
                 return new AnvilMenu(0, inv);
             }
+            // The second constructor parameter is the player inventory (the one-slot payment
+            // container is created internally by the menu itself). Passing a fabricated empty
+            // container here leaves every inventory slot bound to an empty container, which is
+            // why the recorded player items were invisible behind the beacon screen.
             if (menuType == BeaconMenu.class) {
-                return new BeaconMenu(0, container, data, net.minecraft.world.inventory.ContainerLevelAccess.NULL);
+                return new BeaconMenu(0, inv, data, net.minecraft.world.inventory.ContainerLevelAccess.NULL);
             }
             if (menuType == GrindstoneMenu.class) {
                 return new GrindstoneMenu(0, inv);
@@ -195,6 +214,12 @@ public final class ReplayScreenFactory {
             if (menuType == CrafterMenu.class) {
                 return new CrafterMenu(0, inv);
             }
+            if (menuType == HorseInventoryMenu.class) {
+                AbstractHorse horse = resolveHorse(player, state);
+                int cols = state.fieldInt("menu.__columns", 0);
+                SimpleContainer horseContainer = new SimpleContainer(Math.max(2, cols * 3 + 2));
+                return new HorseInventoryMenu(0, inv, horseContainer, horse, cols);
+            }
             if (menuType == net.minecraft.world.inventory.MerchantMenu.class) {
                 return ReplayMerchant.buildMenu(0, inv, state.offers);
             }
@@ -213,6 +238,10 @@ public final class ReplayScreenFactory {
             Slot slot = menu.slots.get(i);
             ItemStack stack = state.slots.get(i).stack();
             try {
+                if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && !stack.isEmpty()) {
+                    dumpReplayComponents(i, stack);
+                }
+                restoreEnchantmentTooltips(stack);
                 if (!slot.mayPlace(stack)) {
                     // Read-only slots (result, enchanted book preview) still need the visual item.
                     slot.container.setItem(slot.getContainerSlot(), stack.copy());
@@ -222,6 +251,126 @@ public final class ReplayScreenFactory {
             } catch (Throwable ignored) {
                 // a mod slot that refuses writes must not break the whole GUI
             }
+        }
+        // The stack the player was dragging. Vanilla draws it from the menu's carried stack, so a
+        // rebuilt menu without this shows an empty hand while the cursor hovers a slot: the whole
+        // "the item I'm dragging is invisible" symptom.
+        try {
+            ItemStack carried = state.carried == null ? ItemStack.EMPTY : state.carried.copy();
+            restoreEnchantmentTooltips(carried);
+            menu.setCarried(carried);
+        } catch (Throwable ignored) {
+            // a menu that refuses the client-side carried write - nothing to draw then
+        }
+    }
+
+    /**
+     * Round-trip through Flashback's action bytebuf can leave enchantment holders registry-unresolved
+     * or the {@code showInTooltip} flag off, which makes vanilla's tooltip skip every enchantment
+     * line even though the entries survived. Re-resolve holders against the live client registry and
+     * force the tooltip flag on before the rebuilt menu hands the stack to a hover tooltip.
+     */
+    private static void restoreEnchantmentTooltips(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        rebuildEnch(stack, DataComponents.ENCHANTMENTS);
+        rebuildEnch(stack, DataComponents.STORED_ENCHANTMENTS);
+    }
+
+    private static void rebuildEnch(ItemStack stack, DataComponentType<ItemEnchantments> type) {
+        ItemEnchantments ench = stack.getComponents().get(type);
+        if (ench == null || ench.isEmpty()) {
+            return;
+        }
+        try {
+            Registry<Enchantment> reg = Minecraft.getInstance().level.registryAccess()
+                    .registryOrThrow(Registries.ENCHANTMENT);
+            Object2IntOpenHashMap<Holder<Enchantment>> map = new Object2IntOpenHashMap<>();
+            for (var entry : ench.entrySet()) {
+                Holder<Enchantment> holder = entry.getKey();
+                Holder<Enchantment> resolved = holder;
+                var ref = holder.unwrapKey().flatMap(reg::getHolder);
+                if (ref.isPresent()) {
+                    resolved = ref.get();
+                }
+                map.put(resolved, entry.getIntValue());
+            }
+            var ctor = ItemEnchantments.class.getDeclaredConstructor(
+                    Object2IntOpenHashMap.class, boolean.class);
+            ctor.setAccessible(true);
+            stack.set(type, (ItemEnchantments) ctor.newInstance(map, true));
+        } catch (Throwable ignored) {
+            // keep the decoded component unchanged if a resolution step fails
+        }
+    }
+
+    /**
+     * Rebuilds the stonecutter middle recipe column from the recorded result stacks (synthetic slots
+     * index &gt;= 1000). The replay world's recipe manager may not reproduce the same list, so the
+     * recorded results are turned back into lightweight recipe holders instead of being recomputed.
+     */
+    public static void applyStonecutterRecipes(StonecutterMenu menu, GuiState state) {
+        try {
+            java.util.List<net.minecraft.world.item.crafting.RecipeHolder<net.minecraft.world.item.crafting.StonecutterRecipe>> recipes =
+                    new java.util.ArrayList<>();
+            int i = 0;
+            for (SlotData slot : state.slots) {
+                if (slot.index() < 1000) {
+                    continue;
+                }
+                ItemStack result = slot.stack();
+                if (result.isEmpty()) {
+                    continue;
+                }
+                net.minecraft.world.item.crafting.StonecutterRecipe recipe =
+                        new net.minecraft.world.item.crafting.StonecutterRecipe(
+                                "", net.minecraft.world.item.crafting.Ingredient.EMPTY, result.copy());
+                recipes.add(new net.minecraft.world.item.crafting.RecipeHolder<>(
+                        FlashbackInventoryPlus.id("stonecut/" + i), recipe));
+                i++;
+            }
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] stonecutter recorded recipes: {} (state.slots={} synthetic={})",
+                    recipes.size(), state.slots.size(),
+                    (int) state.slots.stream().filter(s -> s.index() >= 1000).count());
+            // Only overwrite the menu list when the recording carried synthetic results. When there
+            // are none, leave whatever slotsChanged recomputed from the replay world's recipe manager
+            // untouched - replacing it with an empty list would wipe that recomputed column.
+            java.lang.reflect.Field recipesField = null;
+            for (java.lang.reflect.Field f : StonecutterMenu.class.getDeclaredFields()) {
+                if (java.util.List.class.isAssignableFrom(f.getType())) {
+                    recipesField = f;
+                    break;
+                }
+            }
+            if (!recipes.isEmpty() && recipesField != null) {
+                recipesField.setAccessible(true);
+                recipesField.set(menu, recipes);
+            }
+            menu.setData(0, state.fieldInt("menu.__stonecutIndex", 0));
+        } catch (Throwable t) {
+            FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] stonecutter recipe restore failed", t);
+        }
+    }
+
+    /** Debug dump: components surviving the round trip into the rebuilt menu. */
+    private static void dumpReplayComponents(int index, ItemStack stack) {
+        try {
+            var components = stack.getComponents();
+            StringBuilder keys = new StringBuilder();
+            for (var type : components.keySet()) {
+                if (keys.length() > 0) {
+                    keys.append(',');
+                }
+                keys.append(type.toString());
+            }
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] replay slot {} [{}] components: {} {}",
+                    index, stack.getItem().getDescription().getString(), keys,
+                    com.flashbackinventoryplus.data.ItemDebug.enchantSummary(stack));
+        } catch (Throwable ignored) {
+            // debug only
         }
     }
 
@@ -235,7 +384,7 @@ public final class ReplayScreenFactory {
         }
     }
 
-    private static void applyData(AbstractContainerMenu menu, GuiState state) {
+    public static void applyData(AbstractContainerMenu menu, GuiState state) {
         for (int i = 0; i < state.data.length; i++) {
             try {
                 menu.setData(i, state.data[i]);
@@ -248,7 +397,7 @@ public final class ReplayScreenFactory {
     // ------------------------------------------------------------------ screens
 
     private static Screen buildScreen(Class<?> screenType, String className, AbstractContainerMenu menu,
-                                      LocalPlayer player, Inventory inv, String title) {
+                                      LocalPlayer player, Inventory inv, String title, GuiState state) {
         if (screenType == null) {
             return null;
         }
@@ -300,6 +449,9 @@ public final class ReplayScreenFactory {
                 return menu instanceof SmithingMenu m ? new SmithingScreen(m, inv, titleComponent) : null;
             }
             if (screenType == StonecutterScreen.class) {
+                if (menu instanceof StonecutterMenu sc) {
+                    applyStonecutterRecipes(sc, state);
+                }
                 return menu instanceof StonecutterMenu m ? new StonecutterScreen(m, inv, titleComponent) : null;
             }
             if (screenType == DispenserScreen.class) {
@@ -314,12 +466,42 @@ public final class ReplayScreenFactory {
             if (screenType == CrafterScreen.class) {
                 return menu instanceof CrafterMenu m ? new CrafterScreen(m, inv, titleComponent) : null;
             }
+            if (screenType == HorseInventoryScreen.class) {
+                return menu instanceof HorseInventoryMenu m
+                        ? new HorseInventoryScreen(m, inv, resolveHorse(player, state),
+                        state.fieldInt("menu.__columns", 0))
+                        : null;
+            }
             if (screenType == MerchantScreen.class) {
                 return menu instanceof net.minecraft.world.inventory.MerchantMenu m
                         ? new MerchantScreen(m, inv, titleComponent) : null;
             }
             if (screenType == ChatScreen.class) {
                 return new ChatScreen("");
+            }
+            if (screenType == net.minecraft.client.gui.screens.inventory.BookViewScreen.class) {
+                return buildBookView(state, false);
+            }
+            if (screenType == LecternScreen.class) {
+                // The lectern preview is a read-only book view: reuse BookViewScreen (the same
+                // superclass LecternScreen extends) instead of the writable-book editor. The editor
+                // carries its own 署名/完成/取消/定稿 buttons that do not belong to a lectern and
+                // overlapped the page arrows. BookViewScreen only draws the page text + arrows;
+                // we add the lectern's own 完成 / 取书 buttons on top.
+                return buildBookView(state, true);
+            }
+            if (screenType == net.minecraft.client.gui.screens.inventory.BookEditScreen.class) {                // The book's pages/title/current page arrive as ordinary captured fields; the screen
+                // only has to exist with a writable book in hand so those fields have somewhere to go.
+                // The player argument is what the signing page prints as the author ("<name> 著"),
+                // so it has to be the *recorded* player, not the replay's "Replay Viewer" stand-in.
+                return new net.minecraft.client.gui.screens.inventory.BookEditScreen(
+                        recordedPlayer(player, state),
+                        new ItemStack(net.minecraft.world.item.Items.WRITABLE_BOOK),
+                        net.minecraft.world.InteractionHand.MAIN_HAND);
+            }
+            if (screenType == net.minecraft.client.gui.screens.inventory.SignEditScreen.class
+                    || screenType == net.minecraft.client.gui.screens.inventory.HangingSignEditScreen.class) {
+                return buildSignEdit(screenType, state);
             }
             return buildModScreen(className, menu, player, inv, titleComponent);
         } catch (Throwable t) {
@@ -328,21 +510,225 @@ public final class ReplayScreenFactory {
         }
     }
 
+    /** Looks up the recorded horse/donkey/mule/llama in the replay world by its recorded UUID. */
+    private static AbstractHorse resolveHorse(LocalPlayer player, GuiState state) {
+        try {
+            com.flashbackinventoryplus.data.FieldEntry entry = state.field("menu.__horseUuid");
+            String uuidStr = entry == null ? "" : entry.value();
+            if (uuidStr.isEmpty() || player.level() == null) {
+                return null;
+            }
+            java.util.UUID uuid = java.util.UUID.fromString(uuidStr);
+            // Reflective getEntities() would look up the intermediary method name and fail; use the
+            // public 4-arg query over a box around the player instead.
+            java.util.List<net.minecraft.world.entity.Entity> found = new java.util.ArrayList<>();
+            net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(player.blockPosition()).inflate(64);
+            player.level().getEntities(
+                    net.minecraft.world.level.entity.EntityTypeTest.forClass(net.minecraft.world.entity.Entity.class),
+                    box, e -> e.getUUID().equals(uuid), found);
+            if (!found.isEmpty() && found.get(0) instanceof AbstractHorse horse) {
+                return horse;
+            }
+        } catch (Throwable ignored) {
+            // an entity that is gone by the time this screen rebuilds still gets a menu without a mount
+        }
+        return null;
+    }
+
+    /** Builds a vanilla BookAccess from the captured page texts, or {@code null} when none were recorded. */
+    private static net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess bookAccess(GuiState state) {
+        com.flashbackinventoryplus.data.FieldEntry pagesEntry = state.field("screen.__bookPages");
+        if (pagesEntry == null || pagesEntry.value().isEmpty()) {
+            return null;
+        }
+        java.util.List<Component> pages = new java.util.ArrayList<>();
+        for (String s : pagesEntry.value().split("\u0001", -1)) {
+            pages.add(Component.literal(s));
+        }
+        return new net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess(pages);
+    }
+
+    /** Rebuilds a read-only book screen (written book in hand) from the captured page texts. */
+    private static Screen buildBookView(GuiState state, boolean lectern) {
+        try {
+            net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess access = bookAccess(state);
+            if (access == null) {
+                access = new net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess(java.util.List.of());
+            }
+            net.minecraft.client.gui.screens.inventory.BookViewScreen screen =
+                    new net.minecraft.client.gui.screens.inventory.BookViewScreen(access);
+            screen.setPage(state.fieldInt("screen.__bookPage", 0));
+            if (lectern) {
+                decorateLecternButtons(screen, state);
+            }
+            return screen;
+        } catch (Throwable t) {
+            FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] book view rebuild failed", t);
+            return null;
+        }
+    }
+
+    /**
+     * Mirrors {@code LecternScreen.createMenuControls}: two buttons at y=196, left 「完成」 and
+     * right 「取书」. The base {@code BookViewScreen} only adds one 完成 button at y=200; that stray
+     * widget is relabeled and reused as the left button, and the 取书 button is appended to match the
+     * recorded lectern layout. Buttons are added after the screen's own {@code init} has run; the
+     * controller re-runs {@code init} on resize, so this is re-applied per frame from the field
+     * restore path below.
+     */
+    /** Re-applied every frame: a screen resize/init wipes added widgets, so redecorate the lectern. */
+    public static void decorateIfLectern(Screen screen, GuiState state) {
+        if (screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen bvs
+                && state.screenClass.equals("net.minecraft.class_3935")) {
+            decorateLecternButtons(bvs, state);
+        }
+    }
+
+    private static void decorateLecternButtons(net.minecraft.client.gui.screens.inventory.BookViewScreen screen,
+                                             GuiState state) {
+        try {
+            int width = state.guiWidth > 0 ? state.guiWidth : screen.width;
+            net.minecraft.client.gui.components.Button done = null;
+            for (var child : screen.children()) {
+                if (child instanceof net.minecraft.client.gui.components.Button b) {
+                    done = b;
+                    break;
+                }
+            }
+            net.minecraft.client.gui.components.Button.OnPress noop = b -> { };
+            int leftX = width / 2 - 100;
+            int rightX = width / 2 + 2;
+            if (done != null) {
+                done.setMessage(Component.literal("完成"));
+                done.setX(leftX);
+                done.setY(196);
+                done.setSize(98, 20);
+            } else {
+                done = net.minecraft.client.gui.components.Button.builder(
+                        Component.literal("完成"), noop).bounds(leftX, 196, 98, 20).build();
+                ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
+                        .flashbackinventoryplus$addRenderableWidget(done);
+            }
+            net.minecraft.client.gui.components.Button takeBook = net.minecraft.client.gui.components.Button.builder(
+                    Component.literal("取书"), noop).bounds(rightX, 196, 98, 20).build();
+            ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
+                    .flashbackinventoryplus$addRenderableWidget(takeBook);
+        } catch (Throwable t) {
+            FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] lectern button decorate skipped", t);
+        }
+    }
+
+    /**
+     * The entity the GUI timeline belongs to - i.e. the player who was recorded. Used wherever a
+     * rebuilt screen prints the player's own name: {@code BookEditScreen} bakes
+     * {@code "{name} 著"} into {@code ownerText} in its constructor, so passing the viewer gives
+     * "Replay Viewer 著" instead of the recorded player's name.
+     */
+    private static Player recordedPlayer(Player viewer, GuiState state) {
+        try {
+            net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+            if (minecraft.level == null) {
+                return viewer;
+            }
+            java.util.UUID recorded = ReplayGuiStore.resolvedGuiUuid(viewer.getUUID(), minecraft.level.dimension());
+            if (recorded == null) {
+                return viewer;
+            }
+            for (Player candidate : minecraft.level.players()) {
+                if (candidate.getUUID().equals(recorded)) {
+                    return candidate;
+                }
+            }
+        } catch (Throwable ignored) {
+            // a replay without that entity still gets the viewer
+        }
+        return viewer;
+    }
+
+    /**
+     * Rebuilds a sign (or hanging sign) editing screen.
+     *
+     * <p>Neither of these has a menu: the screen is bound to a {@code SignBlockEntity}. We fabricate
+     * one with the recorded wood type so the background model matches, pick the recorded face
+     * (front/back), and let the generic field restore push the four text lines into the screen's
+     * final {@code messages} array.</p>
+     */
+    private static Screen buildSignEdit(Class<?> screenType, GuiState state) {
+        // Captured under fixed synthetic keys, because a field lookup by Mojang name (`woodType`
+        // / `isFrontText`) never resolves at runtime - fields are intermediary-named there. Older
+        // replays recorded before this existed simply fall back to oak / front face.
+        com.flashbackinventoryplus.data.FieldEntry wood = state.field("screen.__woodType");
+        if (wood == null) {
+            wood = state.field("screen.woodType");
+        }
+        String woodName = wood == null ? null : wood.value();
+        boolean hanging = screenType == net.minecraft.client.gui.screens.inventory.HangingSignEditScreen.class;
+        net.minecraft.world.level.block.Block block = signBlockFor(woodName, hanging);
+        net.minecraft.world.level.block.state.BlockState blockState = block.defaultBlockState();
+        boolean front = state.fieldBool("screen.__isFrontText", state.fieldBool("screen.isFrontText", true));
+        if (hanging) {
+            return new net.minecraft.client.gui.screens.inventory.HangingSignEditScreen(
+                    new net.minecraft.world.level.block.entity.HangingSignBlockEntity(
+                            net.minecraft.core.BlockPos.ZERO, blockState), front, false);
+        }
+        return new net.minecraft.client.gui.screens.inventory.SignEditScreen(
+                new net.minecraft.world.level.block.entity.SignBlockEntity(
+                        net.minecraft.core.BlockPos.ZERO, blockState), front, false);
+    }
+
+    /** Finds a sign block of the recorded wood type; falls back to oak so the screen always builds. */
+    private static net.minecraft.world.level.block.Block signBlockFor(String woodName, boolean hanging) {
+        net.minecraft.world.level.block.Block fallback = hanging
+                ? net.minecraft.world.level.block.Blocks.OAK_HANGING_SIGN
+                : net.minecraft.world.level.block.Blocks.OAK_SIGN;
+        try {
+            if (woodName == null || woodName.isBlank()) {
+                return fallback;
+            }
+            net.minecraft.world.level.block.state.properties.WoodType wood =
+                    net.minecraft.world.level.block.state.properties.WoodType.values()
+                            .filter(w -> w.name().equals(woodName))
+                            .findFirst()
+                            .orElse(null);
+            if (wood == null) {
+                return fallback;
+            }
+            for (net.minecraft.world.level.block.Block candidate
+                    : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+                if (!(candidate instanceof net.minecraft.world.level.block.SignBlock signBlock)
+                        || !signBlock.type().equals(wood)) {
+                    continue;
+                }
+                if (hanging && candidate instanceof net.minecraft.world.level.block.CeilingHangingSignBlock) {
+                    return candidate;
+                }
+                if (!hanging && candidate instanceof net.minecraft.world.level.block.StandingSignBlock) {
+                    return candidate;
+                }
+            }
+            return fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
     /**
      * Fixes the recipe book of a freshly rebuilt container screen.
      * <p>
-     * Vanilla builds the book's widgets lazily in {@code initVisuals()}, and only calls that when the
-     * player had the book open. A rebuilt screen inherits "book visible" from the player's recipe
-     * book state, but its search box was never created, so the book's render pass throws a
-     * {@code NullPointerException} on the first frame - which is exactly the failure seen in the
-     * 16:08 replay log. We create the visuals; if that is impossible we hide the book instead, so
-     * the recorded screen itself still renders.
+     * The book's search box is created inside {@code method_2579} / {@code initVisuals}, which vanilla
+     * only runs for "narrow" layouts. A rebuilt screen can inherit "book visible" from the player's
+     * recipe book state without ever having created that widget, and then the book's render pass
+     * throws {@code NullPointerException} on the first frame - exactly the failure in the 16:08 and
+     * 11:28 replay logs. We create the widget ourselves; if the field cannot be written we hide the
+     * book instead, so the recorded screen still renders.
      */
-    public static void initAuxiliaryComponents(Screen screen) {
+    public static void initAuxiliaryComponents(Screen screen, GuiState state) {
         if (screen == null) {
             return;
         }
         try {
+            boolean open = state == null || state.fieldBool("screen.__recipeBookOpen", true);
+            boolean foundBook = false;
             for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
                 for (java.lang.reflect.Field field : type.getDeclaredFields()) {
                     if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
@@ -351,28 +737,118 @@ public final class ReplayScreenFactory {
                     if (!isRecipeBook(field.getType())) {
                         continue;
                     }
+                    foundBook = true;
                     field.setAccessible(true);
                     Object book = field.get(screen);
                     if (book == null) {
                         continue;
                     }
-                    if (findWidget(book, "EditBox", "class_342") != null) {
-                        continue;
-                    }
-                    tryInitVisuals(book);
+                    // The component's real `init(width, height, minecraft, widthTooNarrow, menu)`
+                    // binds its menu, client recipe book, inventory-change counter and computes the
+                    // panel xOffset. Only calling `initVisuals` left those unset: the panel drew at
+                    // the default offset (too far left) and its recipe list stayed empty.
+                    initRecipeBook(book, screen, state);
                     if (findWidget(book, "EditBox", "class_342") == null) {
-                        hideRecipeBook(book);
+                        createSearchBox(book);
                     }
+                    setRecipeBookVisible(book, open);
+                    FlashbackInventoryPlus.LOGGER.info(
+                            "[FlashbackInventory+] recipe book: {} open={} screen={}",
+                            book.getClass().getSimpleName(), open, screen.getClass().getSimpleName());
                 }
+            }
+            if (!foundBook && screen.getClass().getName().contains("Furnace")) {
+                FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] recipe book: NO component field on {}",
+                        screen.getClass().getSimpleName());
             }
         } catch (Throwable t) {
             FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] auxiliary component init skipped", t);
         }
     }
 
+    /**
+     * Reflectively invokes {@code RecipeBookComponent.init(int width, int height, Minecraft mc,
+     * boolean widthTooNarrow, RecipeBookMenu menu)} so the rebuilt book positions itself and reads
+     * the recorded menu's ingredients, then refreshes its visuals. The menu comes from the rebuilt
+     * screen's own container menu; the width/height follow the recorded GUI size.
+     */
+    private static void initRecipeBook(Object book, Screen screen, GuiState state) {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            int width = state != null && state.guiWidth > 0 ? state.guiWidth : screen.width;
+            int height = state != null && state.guiHeight > 0 ? state.guiHeight : screen.height;
+            boolean narrow = width < 379;
+            Object menu = null;
+            if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container) {
+                menu = container.getMenu();
+            }
+            // init(IILnet/minecraft/client/Minecraft;ZLnet/minecraft/world/inventory/RecipeBookMenu;)V
+            java.lang.reflect.Method init = null;
+            for (Class<?> c = book.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    init = c.getDeclaredMethod("method_2597", int.class, int.class,
+                            net.minecraft.client.Minecraft.class, boolean.class,
+                            net.minecraft.world.inventory.RecipeBookMenu.class);
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            if (init == null) {
+                try {
+                    init = book.getClass().getDeclaredMethod("init", int.class, int.class,
+                            net.minecraft.client.Minecraft.class, boolean.class,
+                            net.minecraft.world.inventory.RecipeBookMenu.class);
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            if (init != null) {
+                init.setAccessible(true);
+                init.invoke(book, width, height, mc, narrow, menu);
+                return;
+            }
+            // Fallback: the older path that only rebuilt the search box / tab textures.
+            tryInitVisuals(book);
+        } catch (Throwable t) {
+            FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] recipe book init skipped", t);
+        }
+    }
+
+    /** Writes the recipe book's {@code visible} flag (intermediary {@code field_33679}) by type/name. */
+    private static void setRecipeBookVisible(Object book, boolean visible) {
+        try {
+            for (Class<?> c = book.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    if (f.getName().equals("field_33679")) {
+                        f.setAccessible(true);
+                        f.setBoolean(book, visible);
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // leave the book's own flag untouched
+        }
+    }
+
     private static boolean isRecipeBook(Class<?> type) {
-        String name = type.getName();
-        return name.endsWith("RecipeBookComponent") || name.equals("net.minecraft.class_507");
+        return net.minecraft.client.gui.screens.recipebook.RecipeBookComponent.class.isAssignableFrom(type);
+    }
+
+    private static java.lang.reflect.Field searchBoxField(Object book) {
+        for (java.lang.reflect.Field field : book.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            String name = field.getType().getName();
+            if (name.endsWith("EditBox") || name.equals("net.minecraft.class_342")) {
+                return field;
+            }
+        }
+        return null;
     }
 
     private static Object findWidget(Object owner, String simpleName, String intermediaryName) {
@@ -400,15 +876,38 @@ public final class ReplayScreenFactory {
     private static void tryInitVisuals(Object book) {
         // "initVisuals" only exists under Mojang mappings (dev runs); production runs use the
         // intermediary name of the same method, which is stable for the single MC version we target.
-        for (String name : new String[]{"initVisuals", "method_2585"}) {
+        for (String name : new String[]{"initVisuals", "method_2579", "method_2585"}) {
             try {
-                java.lang.reflect.Method method = book.getClass().getDeclaredMethod(name);
-                method.setAccessible(true);
-                method.invoke(book);
-                return;
+                for (Class<?> c = book.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    java.lang.reflect.Method method;
+                    try {
+                        method = c.getDeclaredMethod(name);
+                    } catch (NoSuchMethodException e) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    method.invoke(book);
+                    return;
+                }
             } catch (Throwable ignored) {
                 // try the next name
             }
+        }
+    }
+
+    /** Last resort: put an empty, zero-sized edit box into the book so its render pass cannot NPE. */
+    private static void createSearchBox(Object book) {
+        try {
+            java.lang.reflect.Field field = searchBoxField(book);
+            if (field == null) {
+                return;
+            }
+            field.setAccessible(true);
+            net.minecraft.client.gui.components.EditBox box = new net.minecraft.client.gui.components.EditBox(
+                    net.minecraft.client.Minecraft.getInstance().font, 0, 0, 0, 0, Component.empty());
+            field.set(book, box);
+        } catch (Throwable ignored) {
+            // hidden fallback below
         }
     }
 
@@ -426,7 +925,8 @@ public final class ReplayScreenFactory {
         }
     }
 
-    /** Best effort for mod screens: try the constructor shapes most container GUIs use. */    private static Screen buildModScreen(String className, AbstractContainerMenu menu,
+    /** Best effort for mod screens: try the constructor shapes most container GUIs use. */
+    private static Screen buildModScreen(String className, AbstractContainerMenu menu,
                                          LocalPlayer player, Inventory inv, Component title) {
         Class<?> type = null;
         try {

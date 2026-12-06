@@ -1,6 +1,7 @@
 package com.flashbackinventoryplus.store;
 
 import com.flashbackinventoryplus.data.ContainerSnapshot;
+import com.flashbackinventoryplus.data.DeathInfo;
 import com.flashbackinventoryplus.data.GuiFrame;
 import com.flashbackinventoryplus.data.KeySnapshot;
 import com.flashbackinventoryplus.data.PlayerState;
@@ -31,6 +32,16 @@ public final class ReplayGuiStore {
     private static final ConcurrentHashMap<PlayerKey, List<Timed<PlayerState>>> PLAYER = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<ContainerKey, List<Timed<ContainerSnapshot>>> CONTAINERS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<PlayerKey, List<Timed<KeySnapshot>>> KEYS = new ConcurrentHashMap<>();
+    /** Cursor traces: one interleaved x,y array per recording tick (50 Hz sampling). */
+    private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, float[]>> MOUSE = new ConcurrentHashMap<>();
+    /** Death records: one per death, latest at-or-before a tick wins. */
+    private static final ConcurrentHashMap<PlayerKey, List<Timed<DeathInfo>>> DEATH = new ConcurrentHashMap<>();
+    /** The /title overlay: one record per tick while it is on screen, latest wins. */
+    private static final ConcurrentHashMap<PlayerKey, List<Timed<com.flashbackinventoryplus.data.TitleData>>> TITLE =
+            new ConcurrentHashMap<>();
+    /** Short UI sounds fired on a tick (button clicks...): all sounds of one tick play together. */
+    private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, List<com.flashbackinventoryplus.data.SoundData>>> SOUNDS =
+            new ConcurrentHashMap<>();
 
     private ReplayGuiStore() {
     }
@@ -56,12 +67,16 @@ public final class ReplayGuiStore {
 
     /** Diagnostic string for the toggle log: how much GUI data is loaded for this player. */
     public static String describe(UUID uuid, ResourceKey<Level> dimension, int tick) {
-        GuiTimeline timeline = GUI.get(new PlayerKey(uuid, dimension));
+        GuiTimeline exact = GUI.get(new PlayerKey(uuid, dimension));
+        PlayerKey resolved = resolveGuiKey(uuid, dimension);
+        GuiTimeline timeline = exact != null ? exact : (resolved == null ? null : GUI.get(resolved));
         if (timeline == null) {
-            return "guiFrames=0 (no timeline for " + uuid + " in " + dimension.location() + ")";
+            return "guiFrames=0 (no timeline for " + uuid + " in " + dimension.location() + ")"
+                    + (GUI.isEmpty() ? "" : " keys=" + GUI.keySet());
         }
         return "guiFrames=" + timeline.size() + " lastGuiTick=" + lastGuiTick
-                + " replayTick=" + tick + " guiOpenNow=" + (timeline.stateAt(tick) != null);
+                + " replayTick=" + tick + " guiOpenNow=" + (timeline.stateAt(tick) != null)
+                + (resolved != null && exact == null ? " viaFallback=" + resolved : "");
     }
 
     public static void putPlayerState(UUID uuid, ResourceKey<Level> dimension, int tick, PlayerState state) {
@@ -76,15 +91,88 @@ public final class ReplayGuiStore {
         add(KEYS, new PlayerKey(uuid, dimension), new Timed<>(tick, snapshot));
     }
 
+    public static void putDeath(UUID uuid, ResourceKey<Level> dimension, int tick, DeathInfo info) {
+        if (info == null) {
+            return;
+        }
+        add(DEATH, new PlayerKey(uuid, dimension), new Timed<>(tick, info));
+    }
+
+    public static void putTitle(UUID uuid, ResourceKey<Level> dimension, int tick,
+                                com.flashbackinventoryplus.data.TitleData data) {
+        if (data == null) {
+            return;
+        }
+        add(TITLE, new PlayerKey(uuid, dimension), new Timed<>(tick, data));
+    }
+
+    /** Records one short UI sound fired on this tick. */
+    public static void putSound(UUID uuid, ResourceKey<Level> dimension, int tick,
+                                com.flashbackinventoryplus.data.SoundData data) {
+        if (data == null) {
+            return;
+        }
+        SOUNDS.computeIfAbsent(new PlayerKey(uuid, dimension), k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(tick, k -> new ArrayList<>())
+                .add(data);
+    }
+
+    /** Sounds fired exactly on this tick (replayed once, not latest-wins). */
+    public static List<com.flashbackinventoryplus.data.SoundData> soundsAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
+        PlayerKey key = resolveKey(SOUNDS, uuid, dimension);
+        if (key == null) {
+            return List.of();
+        }
+        java.util.Map<Integer, List<com.flashbackinventoryplus.data.SoundData>> map = SOUNDS.get(key);
+        List<com.flashbackinventoryplus.data.SoundData> found = map == null ? null : map.get(tick);
+        return found == null ? List.of() : found;
+    }
+
+    /** The title overlay as it looked at this tick, or {@code null} when nothing was ever recorded. */
+    public static com.flashbackinventoryplus.data.TitleData titleAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
+        return latestAt(TITLE, resolveKey(TITLE, uuid, dimension), tick);
+    }
+
+    /** The death record that applies at this tick, or {@code null} while the player is still alive. */
+    public static DeathInfo deathAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
+        PlayerKey key = resolveKey(DEATH, uuid, dimension);
+        if (key == null) {
+            // No death was ever recorded (ConcurrentHashMap.get(null) would throw): alive the whole time.
+            return null;
+        }
+        List<Timed<DeathInfo>> list = DEATH.get(key);
+        if (list == null) {
+            return null;
+        }
+        DeathInfo found = null;
+        for (Timed<DeathInfo> entry : list) {
+            if (entry.tick() <= tick) {
+                found = entry.value();
+            }
+        }
+        return found;
+    }
+
+    public static void putMouse(UUID uuid, ResourceKey<Level> dimension, int tick, float[] trace) {        if (trace == null || trace.length < 2) {
+            return;
+        }
+        MOUSE.computeIfAbsent(new PlayerKey(uuid, dimension), k -> new java.util.concurrent.ConcurrentHashMap<>())
+                .put(tick, trace);
+    }
+
     // ------------------------------------------------------------------ reads
 
     public static GuiState guiAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
         GuiTimeline timeline = GUI.get(new PlayerKey(uuid, dimension));
+        if (timeline == null) {
+            PlayerKey fallback = resolveGuiKey(uuid, dimension);
+            timeline = fallback == null ? null : GUI.get(fallback);
+        }
         return timeline == null ? null : timeline.stateAt(tick);
     }
 
     public static PlayerState playerStateAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
-        return latestAt(PLAYER, new PlayerKey(uuid, dimension), tick);
+        return latestAt(PLAYER, resolvePlayerKey(PLAYER, uuid, dimension), tick);
     }
 
     public static ContainerSnapshot containerAt(String dimension, BlockPos pos, int tick) {
@@ -92,12 +180,88 @@ public final class ReplayGuiStore {
     }
 
     public static KeySnapshot keysAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
-        return latestAt(KEYS, new PlayerKey(uuid, dimension), tick);
+        return latestAt(KEYS, resolvePlayerKey(KEYS, uuid, dimension), tick);
+    }
+
+    /**
+     * Cursor position for this tick at the given partial progress, taken from the 50 Hz trace.
+     * Returns {@code false} when the recording predates cursor traces; the caller then keeps the
+     * per-tick position stored in the GUI frame.
+     */
+    public static boolean mouseAt(UUID uuid, ResourceKey<Level> dimension, int tick, float partial, float[] out) {
+        PlayerKey key = resolveKey(MOUSE, uuid, dimension);
+        if (key == null) {
+            return false;
+        }
+        java.util.Map<Integer, float[]> traces = MOUSE.get(key);
+        if (traces == null || traces.isEmpty()) {
+            return false;
+        }
+        float[] trace = traces.get(tick);
+        for (int back = 1; trace == null && back <= 5; back++) {
+            trace = traces.get(tick - back);
+        }
+        if (trace == null || trace.length < 2) {
+            return false;
+        }
+        int count = trace.length / 2;
+        int index = (int) Math.floor(Math.max(0.0f, Math.min(0.9999f, partial)) * count);
+        out[0] = trace[index * 2];
+        out[1] = trace[index * 2 + 1];
+        return true;
+    }
+
+    /** The player uuid whose GUI timeline is actually being used for this viewer/dimension. */    public static UUID resolvedGuiUuid(UUID uuid, ResourceKey<Level> dimension) {
+        PlayerKey key = resolveKey(GUI, uuid, dimension);
+        return key == null ? null : key.uuid();
+    }
+
+    /**
+     * A recording stores the GUI timeline under the <em>recorded</em> player's uuid and dimension, but
+     * while a replay is spectated {@code minecraft.player} is the flight-control stand-in - it can
+     * carry a different uuid, and in a level change the dimension can lag behind. Looking up strictly
+     * by both keys therefore silently returns nothing. Fall back to the dimension, then to the one
+     * and only timeline in the store.
+     */
+    private static PlayerKey resolveGuiKey(UUID uuid, ResourceKey<Level> dimension) {
+        return resolveKey(GUI, uuid, dimension);
+    }
+
+    private static <V> PlayerKey resolvePlayerKey(ConcurrentHashMap<PlayerKey, List<Timed<V>>> map,
+                                                  UUID uuid, ResourceKey<Level> dimension) {
+        return resolveKey(map, uuid, dimension);
+    }
+
+    private static <V> PlayerKey resolveKey(ConcurrentHashMap<PlayerKey, V> map,
+                                            UUID uuid, ResourceKey<Level> dimension) {
+        PlayerKey exact = new PlayerKey(uuid, dimension);
+        if (map.containsKey(exact)) {
+            return exact;
+        }
+        PlayerKey sameDimension = null;
+        for (PlayerKey key : map.keySet()) {
+            if (!key.dimension().equals(dimension)) {
+                continue;
+            }
+            if (sameDimension != null) {
+                sameDimension = null; // ambiguous, more than one candidate
+                break;
+            }
+            sameDimension = key;
+        }
+        if (sameDimension != null) {
+            return sameDimension;
+        }
+        return map.size() == 1 ? map.keySet().iterator().next() : null;
     }
 
     /** Tick of the last non-empty key snapshot within {@code within} ticks, or -1. */
     public static int lastHeldKeysTick(UUID uuid, ResourceKey<Level> dimension, int tick, int within) {
-        List<Timed<KeySnapshot>> list = KEYS.get(new PlayerKey(uuid, dimension));
+        PlayerKey key = resolvePlayerKey(KEYS, uuid, dimension);
+        if (key == null) {
+            return -1;
+        }
+        List<Timed<KeySnapshot>> list = KEYS.get(key);
         if (list == null) {
             return -1;
         }
@@ -121,6 +285,10 @@ public final class ReplayGuiStore {
         PLAYER.clear();
         CONTAINERS.clear();
         KEYS.clear();
+        MOUSE.clear();
+        DEATH.clear();
+        TITLE.clear();
+        SOUNDS.clear();
         lastGuiTick = -1;
         firstGuiFrameSeen = true;
     }
@@ -136,6 +304,9 @@ public final class ReplayGuiStore {
     }
 
     private static <K, V> V latestAt(ConcurrentHashMap<K, List<Timed<V>>> map, K key, int tick) {
+        if (key == null) {
+            return null;
+        }
         List<Timed<V>> list = map.get(key);
         if (list == null) {
             return null;

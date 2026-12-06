@@ -19,7 +19,9 @@ public record PlayerState(
         int totalXp,
         float health,
         int poseOrdinal,
-        int flags
+        int flags,
+        int perspective,
+        int ssrPerspective
 ) {
 
     public static final int SLOT_COUNT = 41;
@@ -32,6 +34,7 @@ public record PlayerState(
     public static final int FLAG_BLOCKING = 1 << 5;
     public static final int FLAG_ON_GROUND = 1 << 6;
     public static final int FLAG_CREATIVE = 1 << 7;
+    public static final int FLAG_MAYBUILD = 1 << 8;
 
     public boolean has(int flag) {
         return (flags & flag) != 0;
@@ -60,7 +63,9 @@ public record PlayerState(
                 buf.readVarInt(),
                 buf.readFloat(),
                 buf.readVarInt(),
-                buf.readByte());
+                buf.readVarInt(),
+                buf.readVarInt(),
+                buf.readVarInt());
     }
 
     public void write(RegistryFriendlyByteBuf buf) {
@@ -77,6 +82,8 @@ public record PlayerState(
         buf.writeVarInt(totalXp);
         buf.writeFloat(health);
         buf.writeVarInt(poseOrdinal);
-        buf.writeByte(flags);
+        buf.writeVarInt(flags);
+        buf.writeVarInt(perspective);
+        buf.writeVarInt(ssrPerspective);
     }
 }

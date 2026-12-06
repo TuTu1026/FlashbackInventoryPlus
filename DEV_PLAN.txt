@@ -1,4 +1,3 @@
-我想要用豆包AI开发Minecraft模组FlashbackInventory+,实现Flashback录制游戏内各种GUI界面并且在回放中完完整整、一个不落地渲染出来，版本1.21
 一.录制环节
 1.任意玩家打开GUI时,记录他的操作,一定要完整记录(千万不要忘了鼠标轨迹)
 玩家生存物品栏的27主槽、9快捷栏、4盔甲、1副手物品及快捷栏选中索引、2×2合成输入与输出预览、光标持有物品、创造模式物品栏的标签页与搜索框及滚动位置，箱子、陷阱箱、木桶、潜影盒的槽位物品与标题及光标位置，熔炉、高炉、烟熏炉的输入燃料输出物品与火焰及箭头进度，合成台3×3输入输出与配方书展开状态及选中配方和搜索文本，酿造台药水原料燃料槽与气泡进度及剩余时间，附魔台物品青金石槽与三个选项的等级需求及附魔列表和可用状态，铁砧输入输出与经验花费及可取状态，锻造台模板底物添加物输出，切石机输入输出与选中配方，砂轮输入输出，织布机旗帜染料图案与选中图案，制图台地图纸输出，讲台书本与当前页码，发射器投掷器9格，漏斗5格，合成器9槽物品及每槽禁用/解放位掩码，马鞍与盔甲槽且无背包，驴骡鞍槽及装备箱子时存在的15格物品栏，羊驼鞍槽及按强度决定的3/6/9/12/15格物品栏，骆驼鞍槽及9格物品栏，村民交易每个条目的第一第二输入与输出物品及uses和maxUses和tradeDisabled和specialPrice和demand和priceMultiplier与村民等级经验是否普通村民能否补货及当前选中交易索引和输入输出槽，快捷栏选中索引与9格内容，纸娃娃的装备槽与疾跑潜行飞行游泳使用格挡等姿态标志位，GUI鼠标光标坐标与十字准星坐标及动作栏标题HUD效果，当前焦点文本框与文本内容及光标位置和IME预编辑字符串及字符输入退格删除提交的时间戳事件，以及不在容器重建路径内需单独处理的创造模式物品栏、书本与笔、告示牌编辑、命令方块、结构方块、配方书覆盖层和模组配置屏幕。(如果Flashback原版可以记录的,忽略)
@@ -20,6 +19,53 @@
 6.为了使鼠标坐标不偏移,请将鼠标的判定面积改为左上角的3*3的9个像素的正方形,但实际渲染还是和我正常用电脑无异
 三.其他
 1.Flashback仓库:代码可复用
-2.版本号:FlashbackInventoryPlus-x.x.x-MC1.21
-请补充
+2.版本号:FlashbackInventoryPlus-x.x.x-MCxx.xx
+四.挂起项
+
+五.备忘（2026-12-06，基线 MC 1.21.1 / Fabric 0.20.1）
+
+5.1 待评估实体 / 容器的回放可行性（按 2026-12-06 清单逐条结论）
+说明：回放界面重建分两条路径——①原版实体坐骑按录制 UUID 在回放世界解析后重建物品栏；②原版容器/菜单按真实 Screen/Menu 重建；模组菜单目前只走 buildModScreen 尽力而为，未做专门适配。
+
+- 僵尸马（Zombie Horse）：原版实体，AbstractHorse 子类；野生状态不可驯服、无物品栏 GUI，回放一般没有界面可重建，现有坐骑 UUID 路径不适用。
+- 骆驼（Camel）：原版实体，AbstractHorse 子类；现有坐骑 UUID 解析路径理论可覆盖（鞍槽 + 9 格物品栏），尚未实测。
+- 尸壳（Husk，清单中“骆驼尸壳”按敌对生物理解）：僵尸亚种，无 GUI，不涉及界面回放。
+- 铜箱子 / 大型铜箱子：模组储物容器，非原版；当前未专门适配，模组菜单只能尽力重建。
+- 运输船 / 储物船：原版储物船无独立 GUI；模组运输船储物界面未适配。
+- 大型陷阱箱（双陷阱箱）：原版容器，ContainerScreen / ChestMenu 通用路径可覆盖。
+- 鹦鹉螺 / 僵尸鹦鹉螺：非原版实体（模组生物），无标准 GUI，未适配。
+- 高版本备注：以上模组生物 / 容器若来自 1.22+ 更高版本，需先把仓库基线升级到对应版本再谈适配，不能在 1.21.1 基线上直接落地。
+
+5.2 当前未实现 / 待验证 bug
+1. 熔炉 / 高炉 / 烟熏炉配方书面板：第二轮修复——面板虽出现但位置偏左、配方格全空。根因：之前只反射调了 `initVisuals()`，没调组件真正的 `init(width,height,minecraft,widthTooNarrow,menu)`（intermediary `method_2597`），导致 menu/客户端配方本/库存变更计数未绑定、xOffset 用默认值。现 `initRecipeBook` 按屏幕宽高与重建菜单反射补调 `init`，再 `initVisuals`、置可见。列表内容仍取决于回放世界玩家已解锁的配方本；待新回放验收位置与格子。
+2. ~~切石机合成预览~~：已解决（2026-12-06 验收）。
+3. 讲台界面：第二轮修复——弃用 `BookEditScreen`（它自带署名/完成/取消/定稿按钮，与翻页箭头重叠），改回只读 `BookViewScreen` 路径（LecternScreen 的父类），书页经 `BookAccess` 注入；再镜像原版 `LecternScreen.createMenuControls` 在 y=196 补左「完成」右「取书」两个按钮（经新增 `ScreenAccessor` invoker 挂入），每帧 `init` 后由 `decorateIfLectern` 重新装饰。待新回放验收文本、箭头与两按钮布局。
+4. ~~关闭 GUI 后回放界面残留~~：已解决（2026-12-06 验收）。
+5. UI 音效回放：采集侧 NPE 已修（直接读基类 volume/pitch 字段）；回放侧 `replaySounds` 已加诊断日志 `replay sound: requested=... resolved=... vol=... pitch=...`。用户反馈回放点击配方书发出拉杆/未解析声；字节码核对 `resolveSound` 注册表命中与 `forUI` 链路正常，待新回放看 `resolved=` 实际事件名：若回退到默认 `ui.button.click` 仍像拉杆，需进一步核对音效注册表/资源包映射；若 `resolved` 与 `requested` 不一致则是解析失败。
+6. ~~附魔台 / 箱子悬停附魔书仅显书名，附魔行不显示~~：已解决（2026-12-06 验收）。
+7. Iris 光影下第一人称手不可见：定位为 Flashback 核心自有手部渲染绕过 Iris 手部 pass，属上游兼容缺口；FIP 侧无手部 hook，需开光影复现后再定注入点（挂起兼容）。
+8. 坐骑界面（马/驴/骡/羊驼/骆驼）依赖回放世界里存在该实体；实体缺失时界面无法重建。
+
+5.3 Modrinth 未检索到 / 无 1.21.1 Fabric 包的清单（dryrun hasFab1211=NO）
+- goblintraders（Goblin Traders）
+- farmersdelight（Farmer's Delight，官方无 Fabric；社区有 Refabricated 独立移植）
+- farm_and_charm（Nifty Carts x Farm & Charm）
+- beachparty（Beach Party）
+- nethervinery（NetherVinery）
+- nethersdelight（Nethers Delight Refabricated，社区移植，Modrinth 检索未命中）
+- cluttered（Cluttered）
+- dustyderef
+- evoodooers
+- trashslot（Trash Slot）
+- sellingbin（wd's Selling Bin）
+- recordstore
+- mighty_mail
+- itemfilters（Item Filters）
+- littlemaid（Touhou Little Maid）
+
+5.4 清单里以 Forge 端为主、但存在（或可能存在）社区 Fabric / Refabricated 适配的项（版本与可用性需另行核实）
+- Farmer's Delight → Farmer's Delight Refabricated（Fabric 独立移植，非官方）
+- Nethers Delight → Nethers Delight Refabricated（Refabricated 移植）
+- Goblin Traders → 有 Fabric 端发布，检索 slug 未命中，需按英文名重新检索
+- 其余 5.3 条目目前未见可靠 Fabric 1.21.1 适配，落地前先在 Modrinth / GitHub 核实版本与稳定性。
 

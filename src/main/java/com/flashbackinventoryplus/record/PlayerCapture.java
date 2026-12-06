@@ -49,6 +49,28 @@ public final class PlayerCapture {
         if (player.isCreative()) {
             flags |= PlayerState.FLAG_CREATIVE;
         }
+        if (player.getAbilities().mayBuild) {
+            flags |= PlayerState.FLAG_MAYBUILD;
+        }
+
+        int perspective = 0;
+        try {
+            perspective = net.minecraft.client.Minecraft.getInstance().options.getCameraType().ordinal();
+        } catch (Throwable ignored) {
+            // options not ready: stay first person
+        }
+
+        // Shoulder Surfing Reloaded: record its own perspective enum ordinal (-1 if SSR absent).
+        int ssrPerspective = -1;
+        try {
+            Class<?> perspectiveClass = Class.forName("com.github.exopandora.shouldersurfing.api.client.Perspective");
+            Object current = perspectiveClass.getMethod("current").invoke(null);
+            if (current instanceof Enum<?> e) {
+                ssrPerspective = e.ordinal();
+            }
+        } catch (Throwable ignored) {
+            // SSR not installed: leave -1
+        }
 
         return new PlayerState(
                 items,
@@ -61,7 +83,9 @@ public final class PlayerCapture {
                 player.totalExperience,
                 player.getHealth(),
                 player.getPose().ordinal(),
-                (byte) flags);
+                (byte) flags,
+                perspective,
+                ssrPerspective);
     }
 
     /** Cheap change detection: item identity + counts + flags, without hashing NBT. */
@@ -76,6 +100,7 @@ public final class PlayerCapture {
         hash = hash * 31 + Float.floatToIntBits(state.saturation());
         hash = hash * 31 + state.xpLevel();
         hash = hash * 31 + state.flags();
+        hash = hash * 31 + state.perspective();
         return hash;
     }
 }

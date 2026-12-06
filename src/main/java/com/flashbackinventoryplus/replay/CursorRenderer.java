@@ -39,7 +39,19 @@ public final class CursorRenderer {
     private static final int CURSOR_GUI_SIZE = 16;
 
     public static void draw(GuiGraphics graphics, int guiX, int guiY) {
-        Minecraft minecraft = Minecraft.getInstance();
+        graphics.pose().pushPose();
+        try {
+            // Vanilla draws item stacks and tooltips with a positive z offset (container slots sit
+            // at z = 100) and GUI rendering honours that depth, so a plain draw at z = 0 ends up
+            // *under* the icons it is meant to sit above. Push the pointer past every layer.
+            graphics.pose().translate(0.0f, 0.0f, 1000.0f);
+            drawAt(graphics, guiX, guiY);
+        } finally {
+            graphics.pose().popPose();
+        }
+    }
+
+    private static void drawAt(GuiGraphics graphics, int guiX, int guiY) {
         if (!PlusConfig.get().systemCursor) {
             if (PlusConfig.get().drawFallbackCursor) {
                 drawFallback(graphics, guiX, guiY);

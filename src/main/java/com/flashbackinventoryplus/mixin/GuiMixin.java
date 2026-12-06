@@ -26,6 +26,9 @@ public class GuiMixin {
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void flashbackinventoryplus$beforeRender(GuiGraphics graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
+        // 50 Hz cursor sampling. MouseSampler holds no Flashback reference at all, so this is safe
+        // on the title-screen frames that run before Flashback's classes may be touched.
+        com.flashbackinventoryplus.record.MouseSampler.sample();
         if (!ReplayGuiController.render(graphics, deltaTracker)) {
             return;
         }
@@ -44,6 +47,8 @@ public class GuiMixin {
                 && minecraft.options.getCameraType().isFirstPerson()) {
             ReplayGuiController.renderKeyOverlay(graphics, ReplayGuiController.currentTick(), player);
         }
-        ReplayGuiController.renderStatusBadge(graphics);
+        if (ReplayGuiController.isReplayLive()) {
+            ReplayGuiController.renderStatusBadge(graphics);
+        }
     }
 }

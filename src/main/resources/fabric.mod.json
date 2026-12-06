@@ -9,6 +9,7 @@
   ],
   "license": "MIT",
   "environment": "client",
+  "icon": "assets/flashback_inventory_plus/icon.png",
   "entrypoints": {
     "client": [
       "com.flashbackinventoryplus.FlashbackInventoryPlus"

@@ -6,6 +6,7 @@ import com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.DataSlot;
@@ -27,8 +28,10 @@ public final class MenuCapture {
     }
 
     public static AbstractContainerMenu menuOf(Screen screen, LocalPlayer player) {
-        if (screen instanceof AbstractContainerScreen<?> containerScreen) {
-            return containerScreen.getMenu();
+        // LecternScreen implements MenuAccess but NOT AbstractContainerScreen, so the container
+        // check alone misses it and drops the lectern book slot / page state entirely.
+        if (screen instanceof MenuAccess<?> access) {
+            return access.getMenu();
         }
         if (screen instanceof InventoryScreen) {
             return player.inventoryMenu;
@@ -44,7 +47,11 @@ public final class MenuCapture {
         List<SlotData> slots = new ArrayList<>(menu.slots.size());
         for (int i = 0; i < menu.slots.size(); i++) {
             Slot slot = menu.slots.get(i);
-            slots.add(new SlotData(i, slot.x, slot.y, slot.getItem().copy()));
+            ItemStack item = slot.getItem().copy();
+            if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && !item.isEmpty()) {
+                dumpComponents(i, item);
+            }
+            slots.add(new SlotData(i, slot.x, slot.y, item));
         }
         int[] data = readDataSlots(menu);
         ItemStack carried = menu.getCarried() == null ? ItemStack.EMPTY : menu.getCarried().copy();
@@ -84,6 +91,26 @@ public final class MenuCapture {
             }
         }
         return out;
+    }
+
+    /** Debug dump: which components a recorded stack actually carries (enchantment rows live there). */
+    private static void dumpComponents(int index, ItemStack item) {
+        try {
+            var components = item.getComponents();
+            StringBuilder keys = new StringBuilder();
+            for (var type : components.keySet()) {
+                if (keys.length() > 0) {
+                    keys.append(',');
+                }
+                keys.append(type.toString());
+            }
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] capture slot {} [{}] components: {} {}",
+                    index, item.getItem().getDescription().getString(), keys,
+                    com.flashbackinventoryplus.data.ItemDebug.enchantSummary(item));
+        } catch (Throwable t) {
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] component dump failed", t);
+        }
     }
 
     /** Villager / wandering-trader offers with every field the trade list renders. */

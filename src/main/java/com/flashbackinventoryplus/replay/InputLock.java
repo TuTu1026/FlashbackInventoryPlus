@@ -32,7 +32,6 @@ public final class InputLock {
         boolean shouldLock = ReplayGuiController.isTakeoverActive();
         if (shouldLock) {
             hideCursor(minecraft);
-            ImGuiGuard.enforceLocked(true);
             if (!locked) {
                 locked = true;
                 FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] input taken over (cursor hidden, keys swallowed, ` still works)");
@@ -41,24 +40,25 @@ public final class InputLock {
         }
         if (locked) {
             locked = false;
-            ImGuiGuard.enforceLocked(false);
             restore(minecraft);
             FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] input handed back");
         }
     }
 
     /**
-     * Runs once per rendered frame. ImGui re-applies its own cursor mode every frame it draws, so a
-     * single {@code glfwSetInputMode} at lock time is not enough - the OS pointer reappears as soon
-     * as the editor draws. Re-asserting here (and re-flipping ImGui's NoMouse flag) is what actually
-     * keeps the real pointer off screen.
+     * Runs once per rendered frame. ImGui (and anything else that grabs the pointer) re-applies its
+     * own cursor mode while drawing, so a single {@code glfwSetInputMode} at lock time is not enough.
+     * Re-asserting every frame is what keeps the real OS pointer off screen.
+     *
+     * <p>Note: this deliberately does <em>not</em> touch ImGuiIO. {@code ImGui.getIO()} is a native
+     * call that aborts the whole process when no ImGui context is current, so ImGui is blocked at the
+     * GLFW callback layer instead (see {@code ImGuiGlfwMixin}).</p>
      */
     public static void frameTouch(Minecraft minecraft) {
         if (!locked) {
             return;
         }
         hideCursor(minecraft);
-        ImGuiGuard.enforceLocked(true);
     }
 
     private static void hideCursor(Minecraft minecraft) {
@@ -80,7 +80,6 @@ public final class InputLock {
             return;
         }
         locked = false;
-        ImGuiGuard.enforceLocked(false);
         restore(minecraft);
     }
 

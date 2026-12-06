@@ -6,9 +6,15 @@
   "client": [
     "AbstractContainerMenuAccessor",
     "AbstractContainerScreenAccessor",
+    "InventoryScreenDollMixin",
     "GuiMixin",
+    "GuiTitleAccessor",
     "KeyboardMixin",
-    "MouseMixin"
+    "ImGuiGlfwMixin",
+    "MouseMixin",
+    "ScreenPauseMixin",
+    "ScreenAccessor",
+    "SoundManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

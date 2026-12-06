@@ -38,6 +38,9 @@ public final class StateCapture {
     public static List<FieldEntry> captureScreen(Object screen) {
         List<FieldEntry> out = new ArrayList<>();
         captureObject(screen, "screen", out);
+        if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen) {
+            captureSignKind(screen, out);
+        }
         List<?> children = childrenOf(screen);
         if (children != null) {
             for (int i = 0; i < children.size(); i++) {
@@ -57,6 +60,50 @@ public final class StateCapture {
             captureObject(menu, "menu", out);
         }
         return out;
+    }
+
+    /**
+     * Sign editing screens bind to a {@code SignBlockEntity} that is fabricated on replay from the
+     * recorded wood type and face, so those two values have to survive the recording. They cannot
+     * ride the generic channel: {@code woodType} is an object (never captured) and reading a field
+     * by its Mojang name fails in production, where Minecraft classes are intermediary-named
+     * ({@code field_xxxx}). So they are captured here under fixed synthetic keys, found by
+     * <em>type</em> on the live object.
+     */
+    private static void captureSignKind(Object screen, List<FieldEntry> out) {
+        try {
+            String wood = null;
+            Boolean front = null;
+            for (Class<?> type = screen.getClass();
+                 type != null && type != net.minecraft.client.gui.screens.Screen.class;
+                 type = type.getSuperclass()) {
+                for (Field f : type.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    Object value = Reflect.get(screen, f);
+                    if (wood == null && value instanceof net.minecraft.world.level.block.state.properties.WoodType wt) {
+                        wood = wt.name();
+                    } else if (front == null && value instanceof Boolean b) {
+                        front = b;
+                    }
+                }
+            }
+            if (wood != null && !wood.isBlank()) {
+                out.add(new FieldEntry("screen.__woodType", FieldEntry.STRING, wood));
+            }
+            if (front != null) {
+                out.add(new FieldEntry("screen.__isFrontText", FieldEntry.BOOL, Boolean.toString(front)));
+            }
+        } catch (Throwable ignored) {
+            // a screen we cannot introspect simply gets the oak/front fallback on replay
+        }
+    }
+
+    private static String clamp(String text) {
+        // writeUtf() rejects anything above 32767 chars; a very long book would otherwise throw on
+        // a background thread and take the whole recording down.
+        return text.length() <= 32000 ? text : text.substring(0, 32000);
     }
 
     private static void captureObject(Object owner, String prefix, List<FieldEntry> out) {
@@ -103,6 +150,14 @@ public final class StateCapture {
         if (value instanceof int[] arr) {
             return new FieldEntry(path, FieldEntry.INT_ARRAY, FieldEntry.joinInts(arr));
         }
+        if (value instanceof String[] arr) {
+            // Sign editing screens keep their four lines in a fixed-length String[]; book screens
+            // keep their pages in a List (handled below). Both are plain text, both are replayable.
+            if (!PlusConfig.get().recordText) {
+                return null;
+            }
+            return new FieldEntry(path, FieldEntry.STRING_LIST, clamp(String.join("\u0001", arr)));
+        }
         if (value instanceof Collection<?> collection) {
             if (!PlusConfig.get().recordText) {
                 return null;
@@ -117,7 +172,7 @@ public final class StateCapture {
             if (strings.isEmpty()) {
                 return null;
             }
-            return new FieldEntry(path, FieldEntry.STRING_LIST, String.join("\u0001", strings));
+            return new FieldEntry(path, FieldEntry.STRING_LIST, clamp(String.join("\u0001", strings)));
         }
         // ItemStack / Component / entity references are deliberately not captured here:
         // stacks come from the slot channel, text from the widget channel.
@@ -184,6 +239,29 @@ public final class StateCapture {
                 int[] current = (int[]) Reflect.get(owner, f);
                 int len = current == null ? 0 : current.length;
                 value = FieldEntry.splitInts(entry.value(), len);
+            } else if (type == String[].class) {
+                // The sign's line array is final: write into the existing array instead of replacing it.
+                String[] parts = entry.value().split("\u0001", -1);
+                String[] current = (String[]) Reflect.get(owner, f);
+                if (current != null) {
+                    for (int i = 0; i < current.length; i++) {
+                        current[i] = i < parts.length ? parts[i] : "";
+                    }
+                    return;
+                }
+                value = parts;
+            } else if (type == List.class) {
+                List<String> parts = new ArrayList<>(List.of(entry.value().split("\u0001", -1)));
+                // BookEditScreen's pages list is final too; mutate it when it is mutable.
+                Object current = Reflect.get(owner, f);
+                if (current instanceof List<?> existing && current instanceof ArrayList) {
+                    @SuppressWarnings("unchecked")
+                    List<Object> target = (List<Object>) existing;
+                    target.clear();
+                    target.addAll(parts);
+                    return;
+                }
+                value = parts;
             } else if (type.isEnum()) {
                 value = null;
                 for (Object constant : type.getEnumConstants()) {
@@ -192,8 +270,6 @@ public final class StateCapture {
                         break;
                     }
                 }
-            } else if (type == List.class) {
-                value = new ArrayList<>(List.of(entry.value().split("\u0001")));
             } else {
                 return;
             }
@@ -214,7 +290,7 @@ public final class StateCapture {
                 }
                 Class<?> t = f.getType();
                 if (t.isPrimitive() || t == String.class || t.isEnum() || t == ResourceLocation.class
-                        || t == int[].class || t == List.class || t == Collection.class
+                        || t == int[].class || t == String[].class || t == List.class || t == Collection.class
                         || t == Integer.class || t == Boolean.class || t == Float.class
                         || t == Double.class || t == Long.class) {
                     out.add(f);

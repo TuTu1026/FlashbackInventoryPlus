@@ -3,6 +3,7 @@ package com.flashbackinventoryplus.record;
 import com.flashbackinventoryplus.compat.FlashbackBridge;
 import com.flashbackinventoryplus.config.PlusConfig;
 import com.flashbackinventoryplus.data.ContainerSnapshot;
+import com.flashbackinventoryplus.data.DeathInfo;
 import com.flashbackinventoryplus.data.FieldEntry;
 import com.flashbackinventoryplus.data.GuiFrame;
 import com.flashbackinventoryplus.data.KeySnapshot;
@@ -34,6 +35,18 @@ public final class Recorder {
         void keys(KeySnapshot snapshot);
 
         void container(ContainerSnapshot snapshot);
+
+        /** One tick's worth of 60 Hz cursor samples, interleaved x,y. */
+        void mouse(float[] trace);
+
+        /** The recorded player's death: message + hardcore flag, written once. */
+        void death(DeathInfo info);
+
+        /** The {@code /title} overlay: main title, subtitle, timings and remaining display time. */
+        void title(com.flashbackinventoryplus.data.TitleData data);
+
+        /** One short UI sound fired this tick (button click feedback). */
+        void sound(com.flashbackinventoryplus.data.SoundData data);
     }
 
     private static Recorder instance;
@@ -57,6 +70,9 @@ public final class Recorder {
     private int lastPlayerHash;
     private boolean playerHashValid;
     private List<String> lastKeys = List.of();
+    private boolean deathRecorded;
+    private com.flashbackinventoryplus.data.TitleData lastTitle;
+    private boolean titleValid;
     private Object lastRecorder;
     private boolean warnedNoRecorder;
     private boolean warnedNotReady;
@@ -75,6 +91,121 @@ public final class Recorder {
         }
     }
 
+    /**
+     * Whether a recording is currently open and writable. The sound mixin uses this instead of the
+     * per-tick state so a click can be captured the moment it happens, without a tick in between.
+     */
+    public static boolean recordingArmed() {
+        if (FlashbackBridge.isInReplay()) {
+            return false;
+        }
+        Object recorder = FlashbackBridge.recorder();
+        return recorder != null && FlashbackBridge.readyToWrite(recorder) && !FlashbackBridge.isPaused(recorder);
+    }
+
+    private static int rawSoundLogged = 0;
+
+    /** Called from the sound mixin: captures a UI button click for the recording. */
+    public static void onSound(net.minecraft.client.resources.sounds.SoundInstance instance) {
+        if (!recordingArmed() || instance == null || instance.getLocation() == null) {
+            return;
+        }
+        String location = instance.getLocation().toString();
+        // General classification, not a prefix/source whitelist. A GUI feedback sound is one that
+        // belongs to an interaction inside an open screen: it either goes through forUI() (MASTER
+        // source, non-positional/relative), or it fires while a Screen is actually open. World /
+        // entity / ambient sounds are already replayed by Flashback, but an ambient that happens to
+        // coincide with an open panel is harmless to double up.
+        net.minecraft.sounds.SoundSource source = null;
+        try {
+            source = instance.getSource();
+        } catch (Throwable ignored) {
+        }
+        boolean relative = false;
+        try {
+            relative = instance.isRelative();
+        } catch (Throwable ignored) {
+        }
+        net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+        boolean guiOpen = minecraft != null && minecraft.screen != null;
+        if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && rawSoundLogged < 15) {
+            rawSoundLogged++;
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] raw sound: source={} relative={} guiOpen={} location={}",
+                    source, relative, guiOpen, location);
+        }
+        boolean guiSound = source == net.minecraft.sounds.SoundSource.MASTER || relative || guiOpen;
+        if (!guiSound) {
+            return;
+        }
+        // At the SoundManager.play HEAD the resolved Sound is not bound yet, so getVolume()/getPitch()
+        // multiply by sound.getVolume().sample(random) on a null Sound and NPE. Read the base
+        // volume/pitch fields straight off the instance instead, falling back to 1.0f.
+        float volume = readBaseFloat(instance, 0, 1.0f);
+        float pitch = readBaseFloat(instance, 1, 1.0f);
+        if (volume <= 0.0f || pitch <= 0.0f) {
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] sound skipped zero volume/pitch: vol={} pitch={} {}", volume, pitch, location);
+            return;
+        }
+        com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                "[FlashbackInventory+] captured sound: vol={} pitch={} {}", volume, pitch, location);
+        sinkSafe().sound(new com.flashbackinventoryplus.data.SoundData(
+                location, volume, pitch));
+    }
+
+    /** Reads the ordinal-th declared {@code float} field off the instance (base volume / pitch),
+     *  bypassing the resolved-Sound-dependent getters that NPE before resolution. */
+    private static float readBaseFloat(Object instance, int ordinal, float fallback) {
+        try {
+            int seen = 0;
+            for (Class<?> c = instance.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() != float.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    if (seen == ordinal) {
+                        f.setAccessible(true);
+                        return f.getFloat(instance);
+                    }
+                    seen++;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
+    private static RecordSink sinkSafe() {
+        return instance == null ? NOOP : instance.sink;
+    }
+
+    private static final RecordSink NOOP = new RecordSink() {
+        @Override public void gui(com.flashbackinventoryplus.data.GuiFrame frame) {
+        }
+
+        @Override public void player(PlayerState state) {
+        }
+
+        @Override public void keys(KeySnapshot snapshot) {
+        }
+
+        @Override public void container(com.flashbackinventoryplus.data.ContainerSnapshot snapshot) {
+        }
+
+        @Override public void mouse(float[] trace) {
+        }
+
+        @Override public void death(com.flashbackinventoryplus.data.DeathInfo info) {
+        }
+
+        @Override public void title(com.flashbackinventoryplus.data.TitleData data) {
+        }
+
+        @Override public void sound(com.flashbackinventoryplus.data.SoundData data) {
+        }
+    };
+
     /** Called when Flashback starts or stops a recording so stale sessions do not leak across runs. */
     public static void resetSession() {
         if (instance == null) {
@@ -91,11 +222,16 @@ public final class Recorder {
         instance.lastKeyframeTick = Integer.MIN_VALUE;
         instance.playerHashValid = false;
         instance.lastKeys = List.of();
+        instance.deathRecorded = false;
+        instance.lastTitle = null;
+        instance.titleValid = false;
+        rawSoundLogged = 0;
         instance.scanner.reset();
     }
 
     private void tick() {
         if (FlashbackBridge.isInReplay()) {
+            MouseSampler.setArmed(false);
             return;
         }
         Object recorder = FlashbackBridge.recorder();
@@ -106,6 +242,7 @@ public final class Recorder {
                         "[FlashbackInventory+] no Flashback recorder object yet (RECORDER is null)");
             }
             lastRecorder = null;
+            MouseSampler.setArmed(false);
             return;
         }
         if (recorder != lastRecorder) {
@@ -113,8 +250,13 @@ public final class Recorder {
             lastRecorder = recorder;
             warnedNoRecorder = false;
             warnedNotReady = false;
+            MouseSampler.reset();
             resetSession();
         }
+        // Armed = "a recording exists and can be written to". Deliberately independent of isPaused:
+        // the pause-screen override (ScreenPauseMixin) has to be able to un-pause the world, and it
+        // is exactly during a paused, still-armed recording that this matters.
+        MouseSampler.setArmed(FlashbackBridge.readyToWrite(recorder));
         if (!FlashbackBridge.readyToWrite(recorder) || FlashbackBridge.isPaused(recorder)) {
             if (!warnedNotReady) {
                 warnedNotReady = true;
@@ -131,13 +273,28 @@ public final class Recorder {
             return;
         }
         tickCounter++;
-        recordKeys();
-        if (!PlusConfig.get().recordGui) {
+        // Only survival (hardcore included) and adventure recordings carry GUI data. Creative has
+        // its own tabbed inventory that can't be rebuilt faithfully, and a spectator never opens
+        // containers the viewer would care about.
+        net.minecraft.world.level.GameType mode = minecraft.gameMode == null
+                ? null
+                : minecraft.gameMode.getPlayerMode();
+        boolean guiRecording = mode == null || mode == net.minecraft.world.level.GameType.SURVIVAL
+                || mode == net.minecraft.world.level.GameType.ADVENTURE;
+        if (guiRecording) {
+            recordKeys();
+            flushCursor();
+            if (PlusConfig.get().recordText) {
+                recordTitle();
+            }
+        }
+        if (!PlusConfig.get().recordGui || !guiRecording) {
             return;
         }
 
         recordScreen(minecraft, player);
         recordPlayer(player);
+        recordDeath(player);
 
         if (tickCounter % 10 == 0 && PlusConfig.get().recordContainers) {
             try {
@@ -184,6 +341,14 @@ public final class Recorder {
 
         List<FieldEntry> capturedFields = StateCapture.captureScreen(screen);
         capturedFields.addAll(StateCapture.captureMenu(menu.menuClass().isEmpty() ? null : currentMenu(player, screen)));
+        captureHorseAttachments(currentMenu(player, screen), capturedFields);
+        captureBookView(screen, capturedFields);
+        captureRecipeBook(screen, capturedFields);
+
+        // Stonecutter recipe results cannot be recomputed reliably in a replay world, so record the
+        // result stacks as synthetic slots (index >= 1000) alongside the selected index.
+        List<SlotData> baseSlots = new ArrayList<>(menu.slots());
+        captureStonecutter(currentMenu(player, screen), baseSlots, capturedFields);
 
         GuiFrame.Builder builder = new GuiFrame.Builder();
         builder.keyframe = keyframe;
@@ -203,18 +368,18 @@ public final class Recorder {
         builder.carried = menu.carried();
 
         if (keyframe) {
-            builder.slots = menu.slots();
+            builder.slots = baseSlots;
             builder.fields = capturedFields;
             builder.data = menu.data();
             builder.offers = MenuCapture.captureOffers(currentMenu(player, screen));
-            prevSlots = menu.slots();
+            prevSlots = baseSlots;
             prevFields = index(capturedFields);
             prevData = menu.data();
             prevCarried = menu.carried();
             lastKeyframeTick = tickCounter;
         } else {
             List<SlotData> changed = new ArrayList<>();
-            for (SlotData slot : menu.slots()) {
+            for (SlotData slot : baseSlots) {
                 SlotData previous = findSlot(prevSlots, slot.index());
                 if (previous == null || !slot.sameAs(previous)) {
                     changed.add(slot);
@@ -238,13 +403,27 @@ public final class Recorder {
             }
             builder.fields = changedFields;
             builder.data = java.util.Arrays.equals(prevData, menu.data()) ? new int[0] : menu.data();
-            prevSlots = mergeSlots(prevSlots, menu.slots());
+            prevSlots = mergeSlots(prevSlots, baseSlots);
             prevFields = captured;
             prevData = menu.data();
             prevCarried = menu.carried();
         }
 
-        sink.gui(builder.build());
+        GuiFrame built = builder.build();
+        if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog) {
+            int synthetic = 0;
+            for (SlotData s : built.slots) {
+                if (s.index() >= 1000) {
+                    synthetic++;
+                }
+            }
+            if (synthetic > 0 || built.menuClass.endsWith("StonecutterMenu")) {
+                com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] gui frame slots={} synthetic={} keyframe={} menu={}",
+                        built.slots.size(), synthetic, built.keyframe, built.menuClass);
+            }
+        }
+        sink.gui(built);
         lastScreen = screen;
         lastMenuId = menu.menuId();
         lastMenuClass = menu.menuClass();
@@ -253,6 +432,178 @@ public final class Recorder {
     /** The menu object for generic field capture (may be null for non-container screens). */
     private static net.minecraft.world.inventory.AbstractContainerMenu currentMenu(LocalPlayer player, Screen screen) {
         return MenuCapture.menuOf(screen, player);
+    }
+
+    /**
+     * Horse / donkey / mule / llama inventory menus bind the screen to a living entity and to an
+     * inventory column count that the rebuilt menu needs on the replay side. Vanilla has no slot
+     * carrying that identity, so it rides the ordinary field channel as synthetic entries.
+     */
+    private static void captureHorseAttachments(net.minecraft.world.inventory.AbstractContainerMenu menu,
+                                                List<FieldEntry> out) {
+        if (!(menu instanceof net.minecraft.world.inventory.HorseInventoryMenu)) {
+            return;
+        }
+        String uuid = "";
+        for (Class<?> c = menu.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (!net.minecraft.world.entity.animal.horse.AbstractHorse.class.isAssignableFrom(f.getType())) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object value = f.get(menu);
+                    if (value instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse) {
+                        uuid = horse.getUUID().toString();
+                    }
+                } catch (Throwable ignored) {
+                    // a private field we cannot read leaves the uuid empty
+                }
+            }
+        }
+        // Slots: saddle + armor + columns*3 chest slots, then the 36 player slots.
+        int columns = Math.max(0, (menu.slots.size() - 36 - 2) / 3);
+        out.add(new FieldEntry("menu.__horseUuid", FieldEntry.STRING, uuid));
+        out.add(new FieldEntry("menu.__columns", FieldEntry.INT, String.valueOf(columns)));
+    }
+
+    /**
+     * Read-only book screen (lectern / written book in hand) keeps its pages in a {@code BookAccess}
+     * record the generic reflection skips. Pull the page texts and the current page out explicitly so
+     * the replay can rebuild the real screen instead of falling back to an empty shim.
+     */
+    private static void captureBookView(Screen screen, List<FieldEntry> out) {
+        // LecternScreen extends BookViewScreen; its simple name differs, so match by superclass.
+        boolean bookView = screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen;
+        if (!bookView) {
+            return;
+        }
+        try {
+            Object access = null;
+            Class<?> bookAccessType = net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess.class;
+            for (Class<?> c = screen.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (bookAccessType.isAssignableFrom(f.getType())) {
+                        f.setAccessible(true);
+                        access = f.get(screen);
+                    }
+                }
+            }
+            if (access == null) {
+                return;
+            }
+            // The record accessor (`pages()`) is remapped to an intermediary method name at runtime,
+            // so a reflective `getMethod("pages")` never resolves; read the single List field instead.
+            @SuppressWarnings("unchecked")
+            List<net.minecraft.network.chat.Component> pageList = null;
+            for (java.lang.reflect.Field f : access.getClass().getDeclaredFields()) {
+                if (java.util.List.class.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true);
+                    pageList = (List<net.minecraft.network.chat.Component>) f.get(access);
+                    break;
+                }
+            }
+            List<String> texts = new ArrayList<>();
+            if (pageList != null) {
+                for (net.minecraft.network.chat.Component page : pageList) {
+                    texts.add(page == null ? "" : page.getString());
+                }
+            }
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] captured book pages: {}", texts.size());
+            out.add(new FieldEntry("screen.__bookPages", FieldEntry.STRING_LIST,
+                    String.join("\u0001", texts)));
+            int currentPage = 0;
+            outer:
+            for (Class<?> c = screen.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() == int.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        try {
+                            f.setAccessible(true);
+                            currentPage = f.getInt(screen);
+                            break outer;
+                        } catch (Throwable ignored) {
+                            // keep scanning
+                        }
+                    }
+                }
+            }
+            out.add(new FieldEntry("screen.__bookPage", FieldEntry.INT, String.valueOf(currentPage)));
+        } catch (Throwable ignored) {
+            // a book screen we cannot introspect falls back to the empty book on replay
+        }
+    }
+
+    /**
+     * The recipe book panel's open/closed state lives in {@code ClientRecipeBook.isOpen(type)}, which
+     * the replay viewer does not inherit. Capture the screen's own {@code visible} flag so the replay
+     * can reopen the panel exactly as recorded.
+     */
+    private static void captureRecipeBook(Screen screen, List<FieldEntry> out) {
+        try {
+            Class<?> bookType = net.minecraft.client.gui.screens.recipebook.RecipeBookComponent.class;
+            for (Class<?> c = screen.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (!bookType.isAssignableFrom(f.getType())) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    Object book = f.get(screen);
+                    if (book == null) {
+                        continue;
+                    }
+                    Boolean open = readBooleanField(book, "field_33679");
+                    if (open != null) {
+                        out.add(new FieldEntry("screen.__recipeBookOpen", FieldEntry.BOOL, Boolean.toString(open)));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // non-recipe-book screens simply skip this capture
+        }
+    }
+
+    private static Boolean readBooleanField(Object owner, String intermediaryName) {
+        try {
+            for (java.lang.reflect.Field f : owner.getClass().getDeclaredFields()) {
+                if (f.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                if (f.getName().equals(intermediaryName)) {
+                    f.setAccessible(true);
+                    return f.getBoolean(owner);
+                }
+            }
+        } catch (Throwable ignored) {
+            // fall through to null
+        }
+        return null;
+    }
+
+    private static void captureStonecutter(net.minecraft.world.inventory.AbstractContainerMenu menu,
+                                           List<SlotData> slots, List<FieldEntry> out) {
+        if (!(menu instanceof net.minecraft.world.inventory.StonecutterMenu sc)) {
+            return;
+        }
+        try {
+            var access = Minecraft.getInstance().level.registryAccess();
+            int i = 0;
+            int total = sc.getRecipes().size();
+            for (var holder : sc.getRecipes()) {
+                ItemStack result = holder.value().getResultItem(access);
+                if (result.isEmpty()) {
+                    continue;
+                }
+                slots.add(new SlotData(1000 + i, 0, 0, result.copy()));
+                i++;
+            }
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] stonecutter capture: {} recipes, {} recorded", total, i);
+            out.add(new FieldEntry("menu.__stonecutIndex", FieldEntry.INT,
+                    String.valueOf(sc.getSelectedRecipeIndex())));
+        } catch (Throwable ignored) {
+            // a stonecutter whose recipes cannot be read keeps the recomputed list on replay
+        }
     }
 
     private static String safeTitle(Screen screen) {
@@ -300,6 +651,21 @@ public final class Recorder {
 
     // ------------------------------------------------------------------ player / keys
 
+    /** Ships the 50 Hz cursor samples collected since the previous tick (one action per tick). */
+    private void flushCursor() {
+        float[] trace = MouseSampler.drain();
+        if (trace == null) {
+            return;
+        }
+        try {
+            sink.mouse(trace);
+        } catch (Throwable t) {
+            if (PlusConfig.get().debugLog) {
+                com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.warn("cursor trace write failed", t);
+            }
+        }
+    }
+
     private void recordPlayer(LocalPlayer player) {
         PlayerState state = PlayerCapture.capture(player);
         int hash = PlayerCapture.hash(state);
@@ -310,8 +676,46 @@ public final class Recorder {
         }
     }
 
-    void recordKeys() {
-        if (!PlusConfig.get().recordKeys) {
+    /**
+     * Records the death moment once: the message the game would have printed and the hardcore flag.
+     * The replay rebuilds a real {@code DeathScreen} from this, instead of guessing from health.
+     */
+    private void recordDeath(LocalPlayer player) {
+        if (deathRecorded || !player.isDeadOrDying()) {
+            return;
+        }
+        deathRecorded = true;
+        String message;
+        try {
+            message = player.getCombatTracker().getDeathMessage().getString();
+        } catch (Throwable t) {
+            message = player.getName().getString() + " 死了";
+        }
+        boolean hardcore = false;
+        try {
+            Minecraft minecraft = Minecraft.getInstance();
+            hardcore = minecraft.level != null && minecraft.level.getLevelData().isHardcore();
+        } catch (Throwable ignored) {
+            // a level without level data is not hardcore
+        }
+        sink.death(new DeathInfo(message, hardcore));
+    }
+
+    /**
+     * The {@code /title} overlay, written whenever it changes - which, while a title is on screen,
+     * means once per tick (the countdown moves every tick). That is the point: the replay then
+     * reproduces the fade exactly, and seeking to any tick shows the right amount of fade.
+     */
+    private void recordTitle() {
+        com.flashbackinventoryplus.data.TitleData data = TitleCapture.capture();
+        if (!titleValid || !data.equals(lastTitle)) {
+            titleValid = true;
+            lastTitle = data;
+            sink.title(data);
+        }
+    }
+
+    void recordKeys() {        if (!PlusConfig.get().recordKeys) {
             return;
         }
         List<String> keys = InputCapture.keysDown();

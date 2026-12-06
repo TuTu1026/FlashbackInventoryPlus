@@ -42,6 +42,7 @@ public final class GuiState {
 
     public void apply(GuiFrame frame) {
         if (frame.keyframe) {
+            String previousClass = this.screenClass;
             this.screenClass = frame.screenClass == null ? "" : frame.screenClass;
             this.menuClass = frame.menuClass == null ? "" : frame.menuClass;
             this.menuId = frame.menuId;
@@ -54,7 +55,13 @@ public final class GuiState {
             for (FieldEntry f : frame.fields) {
                 this.fields.put(f.path(), f);
             }
-            this.sessionStartTick = frame.tick;
+            // A periodic keyframe is not a new session: only a different screen class (or the very
+            // first keyframe of a freshly reconstructed state) starts one. Without this every 40-tick
+            // keyframe looked like a new session and the rebuilt Screen was thrown away and re-created
+            // twice a second - which is why a replayed book page only ever showed its text in jumps.
+            if (sessionStartTick < 0 || !previousClass.equals(this.screenClass)) {
+                this.sessionStartTick = frame.tick;
+            }
         } else {
             this.menuId = frame.menuId;
             for (SlotData s : frame.slots) {

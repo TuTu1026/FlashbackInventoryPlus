@@ -39,6 +39,19 @@ public final class ActionGuiFrame {
             GuiFrame frame = GuiFrame.read(buf);
             // The tick is stamped here, by the replay clock, so the recorder never has to guess it.
             frame.tick = FlashbackBridge.replayTick(replayServer);
+            boolean stonecutter = frame.menuClass != null
+                    && (frame.menuClass.contains("StonecutterMenu") || frame.menuClass.contains("class_3971"));
+            if (stonecutter) {
+                int synthetic = 0;
+                for (com.flashbackinventoryplus.data.SlotData s : frame.slots) {
+                    if (s.index() >= 1000) {
+                        synthetic++;
+                    }
+                }
+                FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] decoded gui frame tick={} slots={} synthetic={} keyframe={}",
+                        frame.tick, frame.slots.size(), synthetic, frame.keyframe);
+            }
             ReplayGuiStore.putGui(uuid, dimension, frame);
         } catch (Throwable t) {
             FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] could not read a gui frame", t);

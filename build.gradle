@@ -37,6 +37,13 @@ dependencies {
     // Flashback itself is not a compile dependency: its 1.21.1 jar is published intermediary-mapped
     // and declares a newer Loom build, so it can neither be remapped nor read as a plain jar.
     // Everything we use from it is reached reflectively in compat/FlashbackBridge.
+    //
+    // Exception: the Mixin annotation processor refuses to emit a mixin whose target class is not on
+    // the compile classpath, and we do need one mixin against Flashback's ImGui GLFW backend
+    // (CustomImGuiImplGlfw) to keep the editor from reacting to input. The plain jar is put on
+    // compileOnly purely so the annotation processor can resolve that single class - it is never
+    // packaged and never used at runtime (the real class comes from the installed Flashback jar).
+    compileOnly files("libs/Flashback-0.39.10-for-MC1.21.1.jar")
 }
 
 processResources {

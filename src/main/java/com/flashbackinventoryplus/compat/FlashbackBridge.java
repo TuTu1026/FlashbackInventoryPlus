@@ -57,6 +57,8 @@ public final class FlashbackBridge {
     private static Method finishActionMethod;
     private static Method friendlyByteBufMethod;
     private static Method replayTickMethod;
+    private static Method isExportingMethod;
+    private static Method getSpectatingPlayerMethod;
 
     static {
         try {
@@ -78,6 +80,12 @@ public final class FlashbackBridge {
             finishActionMethod = writer.getMethod("finishAction", actionInterface);
             friendlyByteBufMethod = writer.getMethod("friendlyByteBuf");
             replayTickMethod = server.getMethod("getReplayTick");
+            isExportingMethod = flashback.getMethod("isExporting");
+            try {
+                getSpectatingPlayerMethod = flashback.getMethod("getSpectatingPlayer");
+            } catch (Throwable ignored) {
+                getSpectatingPlayerMethod = null;
+            }
             available = true;
         } catch (Throwable t) {
             failure = t;
@@ -109,6 +117,21 @@ public final class FlashbackBridge {
         }
     }
 
+    /**
+     * The player entity Flashback currently has the camera riding, or {@code null} before one is
+     * spectated. Mirrors the upstream hand-renderer's own notion of "spectating".
+     */
+    public static Object spectatingPlayer() {
+        if (!available || getSpectatingPlayerMethod == null) {
+            return null;
+        }
+        try {
+            return getSpectatingPlayerMethod.invoke(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** The live {@code ReplayServer}, or {@code null} outside a replay. */
     public static Object replayServer() {
         if (!available) {
@@ -135,6 +158,43 @@ public final class FlashbackBridge {
     /** Current replay tick, or {@code -1} when not replaying. */
     public static int replayTick() {
         return replayTick(replayServer());
+    }
+
+    /**
+     * True while Flashback is rendering video out of a replay ({@code Flashback.EXPORT_JOB} exists
+     * and is running). Used to keep the GUI replay on during an export and to stop pretending we own
+     * the keyboard then - ESC must reach Flashback so its "hold 3 s to cancel" still works.
+     */
+    public static boolean isExporting() {
+        if (!available) {
+            return false;
+        }
+        try {
+            return (Boolean) isExportingMethod.invoke(null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Flips {@code ReplayServer.replayPaused}. Backs the {@code P} key while the takeover is active:
+     * the editor no longer receives key events, so play/pause has to be forwarded by us.
+     *
+     * @return the new paused state, or {@code null} when not in a replay
+     */
+    public static Boolean togglePause() {
+        Object server = replayServer();
+        if (!available || server == null) {
+            return null;
+        }
+        try {
+            Field paused = server.getClass().getField("replayPaused");
+            boolean now = !paused.getBoolean(server);
+            paused.setBoolean(server, now);
+            return now;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ record side

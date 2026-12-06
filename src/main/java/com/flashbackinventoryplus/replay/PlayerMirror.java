@@ -16,7 +16,8 @@ import net.minecraft.world.item.ItemStack;
 public final class PlayerMirror {
 
     public record Snapshot(ItemStack[] items, int selected, int food, float saturation, float exhaustion,
-                           int xpLevel, float xpProgress, int totalXp, float health, Pose pose) {
+                           int xpLevel, float xpProgress, int totalXp, float health, Pose pose,
+                           int perspective, boolean mayBuild) {
     }
 
     private PlayerMirror() {
@@ -33,11 +34,17 @@ public final class PlayerMirror {
         items[38] = player.getItemBySlot(EquipmentSlot.CHEST).copy();
         items[39] = player.getItemBySlot(EquipmentSlot.HEAD).copy();
         items[40] = player.getItemBySlot(EquipmentSlot.OFFHAND).copy();
+        int perspective = 0;
+        try {
+            perspective = net.minecraft.client.Minecraft.getInstance().options.getCameraType().ordinal();
+        } catch (Throwable ignored) {
+            // options not ready
+        }
         return new Snapshot(items, inventory.selected,
                 player.getFoodData().getFoodLevel(), player.getFoodData().getSaturationLevel(),
                 player.getFoodData().getExhaustionLevel(),
                 player.experienceLevel, player.experienceProgress, player.totalExperience,
-                player.getHealth(), player.getPose());
+                player.getHealth(), player.getPose(), perspective, player.getAbilities().mayBuild);
     }
 
     public static void apply(LocalPlayer player, PlayerState state) {
@@ -66,6 +73,52 @@ public final class PlayerMirror {
                 // some poses cannot be forced on a client player
             }
         }
+        applyPerspective(state.perspective());
+        applySsrPerspective(state.ssrPerspective());
+        // Lectern / some screens gate the "take book" button on mayBuild; mirror it so the button
+        // layout matches what the recorded player saw (a spectator viewer would otherwise drop it).
+        player.getAbilities().mayBuild = state.has(PlayerState.FLAG_MAYBUILD);
+    }
+
+    /** Applies only the recorded camera type, for plain world view where no GUI mirror runs. */
+    public static void applyPerspectiveOnly(LocalPlayer player, PlayerState state) {
+        if (state != null) {
+            applyPerspective(state.perspective());
+            applySsrPerspective(state.ssrPerspective());
+        }
+    }
+
+    /** Restores the viewer's own camera type after the recorded frame has been drawn. */
+    private static void applyPerspective(int ordinal) {
+        try {
+            net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+            net.minecraft.client.CameraType[] types = net.minecraft.client.CameraType.values();
+            if (ordinal >= 0 && ordinal < types.length) {
+                minecraft.options.setCameraType(types[ordinal]);
+            }
+        } catch (Throwable ignored) {
+            // options unavailable
+        }
+    }
+
+    /** Restores Shoulder Surfing Reloaded's own perspective enum via reflection (-1 = SSR absent). */
+    private static void applySsrPerspective(int ssrOrdinal) {
+        if (ssrOrdinal < 0) {
+            return;
+        }
+        try {
+            Class<?> perspectiveClass = Class.forName("com.github.exopandora.shouldersurfing.api.client.Perspective");
+            Object[] values = (Object[]) perspectiveClass.getMethod("values").invoke(null);
+            if (ssrOrdinal >= values.length) {
+                return;
+            }
+            Object perspective = values[ssrOrdinal];
+            Class<?> ssrClass = Class.forName("com.github.exopandora.shouldersurfing.api.client.IShoulderSurfing");
+            Object instance = ssrClass.getMethod("getInstance").invoke(null);
+            ssrClass.getMethod("changePerspective", perspectiveClass).invoke(instance, perspective);
+        } catch (Throwable ignored) {
+            // SSR not installed or its API changed: keep the vanilla camera type
+        }
     }
 
     public static void restore(LocalPlayer player, Snapshot snapshot) {
@@ -89,6 +142,8 @@ public final class PlayerMirror {
         } catch (Throwable ignored) {
             // ignore
         }
+        applyPerspective(snapshot.perspective());
+        player.getAbilities().mayBuild = snapshot.mayBuild();
     }
 
     /** FoodData exposes public setters in 1.21.1, so no reflection is needed here. */
