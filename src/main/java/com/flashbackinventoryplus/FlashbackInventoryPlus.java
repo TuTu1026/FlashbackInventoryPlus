@@ -89,6 +89,14 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
         return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
     }
 
+    /**
+     * ResourceLocation of the bundled custom button click clip
+     * ({@code assets/.../sounds/button_click.ogg}, mapped in {@code sounds.json}). The replay side
+     * plays this for every recorded UI event instead of resolving a vanilla sound event, so the
+     * feedback always matches the provided clip rather than a lever/dispenser/ambient source.
+     */
+    public static final ResourceLocation BUTTON_CLICK = id("button_click");
+
     @Override
     public void onInitializeClient() {
         PlusConfig.get();

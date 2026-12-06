@@ -51,6 +51,16 @@ public final class ReplayGuiController {
     private static Screen screen;
     private static AbstractContainerMenu menu;
     private static String screenKey = "";
+
+    /**
+     * The rebuilt screen the keyboard/mouse mixins may forward events to while the takeover is
+     * active. It is never set on {@code minecraft.screen} (that would hand vanilla a screen it does
+     * not own), but the rebuilt book/menu arrows still have to answer to the viewer's keys and
+     * clicks for page turning and navigation.
+     */
+    public static Screen replayScreen() {
+        return screen;
+    }
     private static int boundSession = -1;
     private static int lastWidth;
     private static int lastHeight;
@@ -137,6 +147,16 @@ public final class ReplayGuiController {
         // all. Without this the player can end up locked into a full-screen replay with no visible
         // cursor and no way to reach the "back to game" button after the window lost focus.
         return Minecraft.getInstance().screen == null;
+    }
+
+    /**
+     * Whether the rebuilt screen should still receive forwarded keys/clicks. This stays true even
+     * during a video export (where input is not locked) so exported frames follow the recorded
+     * timeline; the toggle/play-pause and F1 keys are still allowed through by the lock mixins.
+     */
+    public static boolean isForwardingInput() {
+        return enabled && PlusConfig.get().replayGuiEnabled && replayLive
+                && Minecraft.getInstance().screen == null;
     }
 
     /**
@@ -305,6 +325,8 @@ public final class ReplayGuiController {
             }
             replaySounds(camera, tick);
             ReplayScreenFactory.applyFields(screen, menu, state);
+            ReplayScreenFactory.syncBookView(screen, state);
+            ReplayScreenFactory.refreshRecipeBook(screen, state);
             ReplayScreenFactory.decorateIfLectern(screen, state);
             refreshTextFieldScreen(screen, minecraft, recordedW, recordedH, menu, state);
             logDollDiagnostics(screen, viewer, state);
@@ -485,6 +507,15 @@ public final class ReplayGuiController {
     /** Plays the UI sounds recorded on this exact tick (button clicks...), once each. */
     private static int lastSoundTick = Integer.MIN_VALUE;
 
+    /**
+     * World / block / entity / ambient sources that Flashback replays natively. They must never be
+     * played through FIP's own channel: doing so doubles the layer and, because FIP plays them as
+     * non-positional UI instances, a dispenser/step sound ends up sounding like a button click.
+     */
+    private static final java.util.Set<String> WORLD_SOUND_PREFIXES = java.util.Set.of(
+            "minecraft:block.", "minecraft:entity.", "minecraft:ambient.",
+            "minecraft:step.", "minecraft:music.", "minecraft:weather.");
+
     private static void replaySounds(Player camera, int tick) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || tick == lastSoundTick) {
@@ -499,15 +530,31 @@ public final class ReplayGuiController {
         }
         for (com.flashbackinventoryplus.data.SoundData sound : sounds) {
             try {
-                net.minecraft.sounds.SoundEvent resolved = resolveSound(sound.location());
-                net.minecraft.client.resources.sounds.SimpleSoundInstance instance =
-                        net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
-                                resolved, sound.volume(), sound.pitch());
-                FlashbackInventoryPlus.LOGGER.info(
-                        "[FlashbackInventory+] replay sound: requested={} resolved={} vol={} pitch={}",
-                        sound.location(),
-                        resolved == null ? "null" : resolved.getLocation().toString(),
-                        sound.volume(), sound.pitch());
+                if (isWorldSound(sound.location())) {
+                    FlashbackInventoryPlus.LOGGER.info(
+                            "[FlashbackInventory+] replay sound: dropped world source {}", sound.location());
+                    continue;
+                }
+                net.minecraft.client.resources.sounds.SimpleSoundInstance instance;
+                if (isBookPageTurn(sound.location())) {
+                    // Keep the vanilla page-turn clip: the rebuilt book never fires playDownSound on
+                    // its own, but the recorded turn still wants the original BOOK_PAGE_TURN sound,
+                    // not the bundled button click.
+                    instance = net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
+                            net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN, sound.volume(), sound.pitch());
+                    FlashbackInventoryPlus.LOGGER.info(
+                            "[FlashbackInventory+] replay sound: {} -> vanilla page turn vol={} pitch={}",
+                            sound.location(), sound.volume(), sound.pitch());
+                } else {
+                    // Every other recorded UI feedback event plays the bundled custom click clip,
+                    // not the original vanilla event: the rebuilt screen never fires playDownSound
+                    // itself, and resolving the recorded name could fall back onto a
+                    // lever/dispenser/ambient source.
+                    instance = bundledClickInstance(sound.volume(), sound.pitch());
+                    FlashbackInventoryPlus.LOGGER.info(
+                            "[FlashbackInventory+] replay sound: {} -> bundled click vol={} pitch={}",
+                            sound.location(), sound.volume(), sound.pitch());
+                }
                 minecraft.getSoundManager().play(instance);
             } catch (Throwable ignored) {
                 // a sound the replay client cannot resolve must not break rendering
@@ -515,25 +562,52 @@ public final class ReplayGuiController {
         }
     }
 
-    /** Resolves the recorded sound event; falls back to the button click when unknown. */
-    private static net.minecraft.sounds.SoundEvent resolveSound(String location) {
+    /**
+     * Plays the bundled custom click clip at the given volume/pitch. Built straight from the clip's
+     * ResourceLocation (mirrors vanilla forUI(): MASTER source, relative, NONE attenuation, no delay,
+     * non-looping) so no registry entry is required - the SoundManager resolves it via sounds.json.
+     */
+    private static net.minecraft.client.resources.sounds.SimpleSoundInstance bundledClickInstance(
+            float volume, float pitch) {
+        return new net.minecraft.client.resources.sounds.SimpleSoundInstance(
+                FlashbackInventoryPlus.BUTTON_CLICK,
+                net.minecraft.sounds.SoundSource.MASTER,
+                volume, pitch,
+                net.minecraft.client.resources.sounds.SoundInstance.createUnseededRandom(),
+                false, 0,
+                net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE,
+                0.0, 0.0, 0.0, true);
+    }
+
+    /**
+     * Played when the viewer clicks a rebuilt widget during a replay (intercepted from the widget's
+     * own {@code playDownSound}). The rebuilt widgets were never bound to a live sound manager in
+     * the vanilla sense, so letting the vanilla button sound fire here risks either doubling the
+     * layer or swallowing the click entirely; the FIP clip is the single consistent feedback.
+     */
+    public static void playReplayClick() {
         try {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (location != null && !location.isEmpty() && minecraft.level != null) {
-                net.minecraft.resources.ResourceLocation rl =
-                        net.minecraft.resources.ResourceLocation.parse(location);
-                net.minecraft.core.Registry<net.minecraft.sounds.SoundEvent> reg =
-                        minecraft.level.registryAccess()
-                                .registryOrThrow(net.minecraft.core.registries.Registries.SOUND_EVENT);
-                var found = reg.getOptional(rl);
-                if (found.isPresent()) {
-                    return found.get();
-                }
-            }
+            Minecraft.getInstance().getSoundManager().play(bundledClickInstance(1.0f, 1.0f));
         } catch (Throwable ignored) {
-            // unknown / unregistered sound: fall through to the click
+            // a sound the replay client cannot resolve must not break the interaction
         }
-        return net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value();
+    }
+
+    /** The recorded book page-turn event, which keeps its vanilla clip instead of the bundled click. */
+    private static boolean isBookPageTurn(String location) {
+        return location != null && location.equals("minecraft:item.book.page_turn");
+    }
+
+    private static boolean isWorldSound(String location) {
+        if (location == null) {
+            return false;
+        }
+        for (String prefix : WORLD_SOUND_PREFIXES) {
+            if (location.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Draws the held-key chips; used both while a GUI is open and in plain first person. */

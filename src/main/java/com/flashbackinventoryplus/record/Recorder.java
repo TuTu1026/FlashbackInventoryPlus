@@ -105,17 +105,30 @@ public final class Recorder {
 
     private static int rawSoundLogged = 0;
 
+    /**
+     * Explicit UI feedback events that belong to an open screen. These are the only sounds Flashback
+     * does not replay on its own, because the rebuilt screens are never actually pressed; everything
+     * else (block/entity/ambient/step/footstep/dispenser/lever/wandering trader...) is world audio
+     * that Flashback's own replay restores, so recording it here just doubles the layer and makes a
+     * neutral/blocks-source world sound sound like a button click.
+     */
+    private static final java.util.Set<String> KNOWN_UI_SOUNDS = java.util.Set.of(
+            "minecraft:ui.button.click",
+            "minecraft:ui.toast.in",
+            "minecraft:ui.toast.out",
+            "minecraft:ui.toast.slide",
+            "minecraft:item.book.page_turn",
+            "minecraft:ui.cartography_table.take_result",
+            "minecraft:ui.loom.take_result",
+            "minecraft:ui.smithing_table.take_result",
+            "minecraft:ui.stonecutter.take_result");
+
     /** Called from the sound mixin: captures a UI button click for the recording. */
     public static void onSound(net.minecraft.client.resources.sounds.SoundInstance instance) {
         if (!recordingArmed() || instance == null || instance.getLocation() == null) {
             return;
         }
         String location = instance.getLocation().toString();
-        // General classification, not a prefix/source whitelist. A GUI feedback sound is one that
-        // belongs to an interaction inside an open screen: it either goes through forUI() (MASTER
-        // source, non-positional/relative), or it fires while a Screen is actually open. World /
-        // entity / ambient sounds are already replayed by Flashback, but an ambient that happens to
-        // coincide with an open panel is harmless to double up.
         net.minecraft.sounds.SoundSource source = null;
         try {
             source = instance.getSource();
@@ -126,16 +139,18 @@ public final class Recorder {
             relative = instance.isRelative();
         } catch (Throwable ignored) {
         }
-        net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
-        boolean guiOpen = minecraft != null && minecraft.screen != null;
-        if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && rawSoundLogged < 15) {
-            rawSoundLogged++;
-            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
-                    "[FlashbackInventory+] raw sound: source={} relative={} guiOpen={} location={}",
-                    source, relative, guiOpen, location);
-        }
-        boolean guiSound = source == net.minecraft.sounds.SoundSource.MASTER || relative || guiOpen;
+        boolean knownUi = KNOWN_UI_SOUNDS.contains(location);
+        // A GUI feedback sound is one that goes through forUI(): MASTER source, non-positional
+        // (relative), or an explicit UI event. The open-screen test alone is dropped: it let every
+        // ambient world sound that happened to fire behind an open panel through.
+        boolean guiSound = source == net.minecraft.sounds.SoundSource.MASTER || relative || knownUi;
         if (!guiSound) {
+            if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && rawSoundLogged < 30) {
+                rawSoundLogged++;
+                com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] world sound skipped: source={} relative={} location={}",
+                        source, relative, location);
+            }
             return;
         }
         // At the SoundManager.play HEAD the resolved Sound is not bound yet, so getVolume()/getPitch()
@@ -152,6 +167,45 @@ public final class Recorder {
                 "[FlashbackInventory+] captured sound: vol={} pitch={} {}", volume, pitch, location);
         sinkSafe().sound(new com.flashbackinventoryplus.data.SoundData(
                 location, volume, pitch));
+    }
+
+    /**
+     * Reads the read-only book's current page. Match by intermediary name first, then Mojang name,
+     * then fall back to "first non-static int that is not the cached-page field". Runtime mappings
+     * can expose either naming scheme, so a single name lookup silently returns nothing and the
+     * page falls back to 0 (the replay then stays stuck on page one).
+     */
+    private static int readBookCurrentPage(Object screen) {
+        try {
+            for (String name : new String[]{"field_17119", "currentPage"}) {
+                java.lang.reflect.Field f =
+                        com.flashbackinventoryplus.util.Reflect.findField(screen.getClass(), name);
+                if (f != null) {
+                    f.setAccessible(true);
+                    return f.getInt(screen);
+                }
+            }
+        } catch (Throwable ignored) {
+            // fall through to the type scan
+        }
+        try {
+            for (Class<?> c = screen.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() != int.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    String n = f.getName();
+                    if (n.equals("field_17121") || n.equals("cachedPage")) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    return f.getInt(screen);
+                }
+            }
+        } catch (Throwable ignored) {
+            // keep default 0
+        }
+        return 0;
     }
 
     /** Reads the ordinal-th declared {@code float} field off the instance (base volume / pitch),
@@ -513,21 +567,9 @@ public final class Recorder {
                     "[FlashbackInventory+] captured book pages: {}", texts.size());
             out.add(new FieldEntry("screen.__bookPages", FieldEntry.STRING_LIST,
                     String.join("\u0001", texts)));
-            int currentPage = 0;
-            outer:
-            for (Class<?> c = screen.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
-                    if (f.getType() == int.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
-                        try {
-                            f.setAccessible(true);
-                            currentPage = f.getInt(screen);
-                            break outer;
-                        } catch (Throwable ignored) {
-                            // keep scanning
-                        }
-                    }
-                }
-            }
+            int currentPage = readBookCurrentPage(screen);
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] captured book page: {}", currentPage);
             out.add(new FieldEntry("screen.__bookPage", FieldEntry.INT, String.valueOf(currentPage)));
         } catch (Throwable ignored) {
             // a book screen we cannot introspect falls back to the empty book on replay
@@ -565,13 +607,15 @@ public final class Recorder {
 
     private static Boolean readBooleanField(Object owner, String intermediaryName) {
         try {
-            for (java.lang.reflect.Field f : owner.getClass().getDeclaredFields()) {
-                if (f.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
-                    continue;
-                }
-                if (f.getName().equals(intermediaryName)) {
-                    f.setAccessible(true);
-                    return f.getBoolean(owner);
+            for (Class<?> c = owner.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    if (f.getName().equals(intermediaryName)) {
+                        f.setAccessible(true);
+                        return f.getBoolean(owner);
+                    }
                 }
             }
         } catch (Throwable ignored) {

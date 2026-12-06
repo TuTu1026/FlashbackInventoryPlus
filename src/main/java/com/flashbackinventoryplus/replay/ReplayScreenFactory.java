@@ -379,7 +379,16 @@ public final class ReplayScreenFactory {
         if (screen == null) {
             return;
         }
+        // Book screens rebuild their own arrows/buttons in a fixed order; the generic channel
+        // matches captured widgets by children index, so a mismatch would overwrite the recorded
+        // arrow `visible`/coords onto the rebuilt button. Page text and index are pushed explicitly
+        // by syncBookView instead, so skip child writes here.
+        boolean bookScreen = screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen
+                || screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen;
         for (com.flashbackinventoryplus.data.FieldEntry entry : state.fields.values()) {
+            if (bookScreen && entry.path().startsWith("child")) {
+                continue;
+            }
             StateCapture.apply(screen, menu, entry);
         }
     }
@@ -584,37 +593,101 @@ public final class ReplayScreenFactory {
         }
     }
 
+    /**
+     * Re-syncs the rebuilt read-only book to the current recorded frame. The screen is built once
+     * and reused, so the recorded page index only reaches {@code currentPage} if pushed every
+     * frame; {@code setPage} also resets the cached page so the text and page indicator refresh.
+     * The BookAccess itself is rebuilt from the recorded page texts in case they changed.
+     */
+    public static void syncBookView(Screen screen, GuiState state) {
+        if (!(screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen bvs)) {
+            return;
+        }
+        try {
+            int recordedPage = state.fieldInt("screen.__bookPage", 0);
+            net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess access = bookAccess(state);
+            if (access != null) {
+                bvs.setBookAccess(access);
+            }
+            bvs.setPage(recordedPage);
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] book sync: pages={} recordedPage={} currentPage={}",
+                    access == null ? 0 : access.getPageCount(), recordedPage, currentPageOf(bvs));
+        } catch (Throwable t) {
+            FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] book view sync skipped", t);
+        }
+    }
+
+    private static int currentPageOf(net.minecraft.client.gui.screens.inventory.BookViewScreen bvs) {
+        // Match by intermediary name first, then Mojang name; fall back to "first non-static int
+        // that is not the cached-page field". The runtime MC jar can expose either mapping.
+        try {
+            for (String name : new String[]{"field_17119", "currentPage"}) {
+                java.lang.reflect.Field f = com.flashbackinventoryplus.util.Reflect.findField(bvs.getClass(), name);
+                if (f != null) {
+                    f.setAccessible(true);
+                    return f.getInt(bvs);
+                }
+            }
+        } catch (Throwable ignored) {
+            // fall through to type scan
+        }
+        try {
+            for (Class<?> c = bvs.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType() != int.class || java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    String n = f.getName();
+                    if (n.equals("field_17121") || n.equals("cachedPage")) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    return f.getInt(bvs);
+                }
+            }
+        } catch (Throwable ignored) {
+            return -1;
+        }
+        return -1;
+    }
+
     private static void decorateLecternButtons(net.minecraft.client.gui.screens.inventory.BookViewScreen screen,
                                              GuiState state) {
         try {
             int width = state.guiWidth > 0 ? state.guiWidth : screen.width;
-            net.minecraft.client.gui.components.Button done = null;
-            for (var child : screen.children()) {
-                if (child instanceof net.minecraft.client.gui.components.Button b) {
-                    done = b;
-                    break;
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] decorate lectern: children={} width={}",
+                    screen.children().size(), width);
+            // Per-frame decoration must not pile up: drop any button a previous frame added or
+            // relabelled, keeping only the vanilla PageButtons (arrows). The base BookViewScreen's
+            // single done button is then relabelled/moved to the left, and one take-book button goes
+            // on the right.
+            for (Object child : new java.util.ArrayList<>(screen.children())) {
+                if (child instanceof net.minecraft.client.gui.screens.inventory.PageButton) {
+                    continue;
+                }
+                if (child instanceof net.minecraft.client.gui.components.Button) {
+                    ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
+                            .flashbackinventoryplus$removeWidget(
+                                    (net.minecraft.client.gui.components.events.GuiEventListener) child);
                 }
             }
             net.minecraft.client.gui.components.Button.OnPress noop = b -> { };
             int leftX = width / 2 - 100;
             int rightX = width / 2 + 2;
-            if (done != null) {
-                done.setMessage(Component.literal("完成"));
-                done.setX(leftX);
-                done.setY(196);
-                done.setSize(98, 20);
-            } else {
-                done = net.minecraft.client.gui.components.Button.builder(
-                        Component.literal("完成"), noop).bounds(leftX, 196, 98, 20).build();
-                ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
-                        .flashbackinventoryplus$addRenderableWidget(done);
-            }
+            net.minecraft.client.gui.components.Button done = net.minecraft.client.gui.components.Button.builder(
+                    Component.literal("完成"), noop).bounds(leftX, 196, 98, 20).build();
             net.minecraft.client.gui.components.Button takeBook = net.minecraft.client.gui.components.Button.builder(
                     Component.literal("取书"), noop).bounds(rightX, 196, 98, 20).build();
             ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
+                    .flashbackinventoryplus$addRenderableWidget(done);
+            ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
                     .flashbackinventoryplus$addRenderableWidget(takeBook);
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] decorate lectern: done, children={}", screen.children().size());
         } catch (Throwable t) {
-            FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] lectern button decorate skipped", t);
+            FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] lectern button decorate failed", t);
         }
     }
 
@@ -805,12 +878,49 @@ public final class ReplayScreenFactory {
             if (init != null) {
                 init.setAccessible(true);
                 init.invoke(book, width, height, mc, narrow, menu);
+                // Vanilla `init` only calls initVisuals when its own recipe-book data says the
+                // panel is visible. In a replay world that data rarely matches the recording, so a
+                // recorded-closed panel leaves searchBox/filterButton null and its render pass NPEs
+                // on the first frame. Run initVisuals once ourselves to build the widgets, then the
+                // recorded visible flag (applied right after) hides the whole panel if it was closed.
+                tryInitVisuals(book);
                 return;
             }
             // Fallback: the older path that only rebuilt the search box / tab textures.
             tryInitVisuals(book);
         } catch (Throwable t) {
             FlashbackInventoryPlus.LOGGER.debug("[FlashbackInventory+] recipe book init skipped", t);
+        }
+    }
+
+    /**
+     * Re-applies the recorded recipe-book open state every frame. The component's own
+     * {@code init}/layout pass can reset the {@code visible} flag from the replay client's recipe
+     * book data (which does not match the recording), so without this the panel shows even when
+     * the recorded screen had it closed.
+     */
+    public static void refreshRecipeBook(Screen screen, GuiState state) {
+        if (screen == null || state == null) {
+            return;
+        }
+        boolean open = state.fieldBool("screen.__recipeBookOpen", true);
+        for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (!isRecipeBook(field.getType())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object book = field.get(screen);
+                    if (book != null) {
+                        setRecipeBookVisible(book, open);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -839,35 +949,39 @@ public final class ReplayScreenFactory {
     }
 
     private static java.lang.reflect.Field searchBoxField(Object book) {
-        for (java.lang.reflect.Field field : book.getClass().getDeclaredFields()) {
-            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                continue;
-            }
-            String name = field.getType().getName();
-            if (name.endsWith("EditBox") || name.equals("net.minecraft.class_342")) {
-                return field;
+        for (Class<?> c = book.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                String name = field.getType().getName();
+                if (name.endsWith("EditBox") || name.equals("net.minecraft.class_342")) {
+                    return field;
+                }
             }
         }
         return null;
     }
 
     private static Object findWidget(Object owner, String simpleName, String intermediaryName) {
-        for (java.lang.reflect.Field field : owner.getClass().getDeclaredFields()) {
-            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                continue;
-            }
-            String name = field.getType().getName();
-            if (!name.endsWith(simpleName) && !name.equals("net.minecraft." + intermediaryName)) {
-                continue;
-            }
-            try {
-                field.setAccessible(true);
-                Object value = field.get(owner);
-                if (value != null) {
-                    return value;
+        for (Class<?> c = owner.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
                 }
-            } catch (Throwable ignored) {
-                // keep looking
+                String name = field.getType().getName();
+                if (!name.endsWith(simpleName) && !name.equals("net.minecraft." + intermediaryName)) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(owner);
+                    if (value != null) {
+                        return value;
+                    }
+                } catch (Throwable ignored) {
+                    // keep looking
+                }
             }
         }
         return null;
@@ -887,10 +1001,17 @@ public final class ReplayScreenFactory {
                     }
                     method.setAccessible(true);
                     method.invoke(book);
+                    FlashbackInventoryPlus.LOGGER.info(
+                            "[FlashbackInventory+] initVisuals via {} on {}, searchBox={} filterButton={}",
+                            name, book.getClass().getSimpleName(),
+                            findWidget(book, "EditBox", "class_342") != null,
+                            findWidget(book, "StateSwitchingButton", "class_361") != null);
                     return;
                 }
-            } catch (Throwable ignored) {
-                // try the next name
+            } catch (Throwable t) {
+                FlashbackInventoryPlus.LOGGER.warn(
+                        "[FlashbackInventory+] initVisuals {} failed on {}", name,
+                        book.getClass().getSimpleName(), t);
             }
         }
     }
@@ -912,15 +1033,17 @@ public final class ReplayScreenFactory {
     }
 
     private static void hideRecipeBook(Object book) {
-        for (java.lang.reflect.Field field : book.getClass().getDeclaredFields()) {
-            if (field.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
-                continue;
-            }
-            try {
-                field.setAccessible(true);
-                field.setBoolean(book, false);
-            } catch (Throwable ignored) {
-                // a field we cannot write is not fatal
+        for (Class<?> c = book.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (field.getType() != boolean.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    field.setBoolean(book, false);
+                } catch (Throwable ignored) {
+                    // a field we cannot write is not fatal
+                }
             }
         }
     }

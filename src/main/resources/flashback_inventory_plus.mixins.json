@@ -6,6 +6,7 @@
   "client": [
     "AbstractContainerMenuAccessor",
     "AbstractContainerScreenAccessor",
+    "AbstractWidgetMixin",
     "InventoryScreenDollMixin",
     "GuiMixin",
     "GuiTitleAccessor",

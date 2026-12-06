@@ -2,6 +2,7 @@ package com.flashbackinventoryplus.mixin;
 
 import com.flashbackinventoryplus.FlashbackInventoryPlus;
 import com.flashbackinventoryplus.replay.InputLock;
+import com.flashbackinventoryplus.replay.ReplayGuiController;
 import net.minecraft.client.KeyboardHandler;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -35,6 +36,17 @@ public class KeyboardMixin {
             // F1 is "show/hide the editor UI": the viewer must always be able to bring the panels
             // back, otherwise a full-screen takeover hides the only way to see what is being shown.
             return;
+        }
+        // Forward the press to the rebuilt screen (book page arrows, container navigation...).
+        // The rebuilt screen is never set on minecraft.screen, so vanilla's own dispatch would
+        // never reach it; without this the replayed book stays stuck on the recorded first page.
+        net.minecraft.client.gui.screens.Screen rebuilt = ReplayGuiController.replayScreen();
+        if (rebuilt != null && ReplayGuiController.isForwardingInput()) {
+            try {
+                rebuilt.keyPressed(key, scancode, modifiers);
+            } catch (Throwable ignored) {
+                // a rebuilt screen that rejects a key must not break the lock
+            }
         }
         ci.cancel();
     }

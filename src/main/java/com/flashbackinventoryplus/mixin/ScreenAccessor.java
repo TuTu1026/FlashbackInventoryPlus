@@ -13,4 +13,7 @@ public interface ScreenAccessor {
 
     @Invoker("addRenderableWidget")
     <T extends GuiEventListener & Renderable & NarratableEntry> T flashbackinventoryplus$addRenderableWidget(T widget);
+
+    @Invoker("removeWidget")
+    void flashbackinventoryplus$removeWidget(GuiEventListener widget);
 }

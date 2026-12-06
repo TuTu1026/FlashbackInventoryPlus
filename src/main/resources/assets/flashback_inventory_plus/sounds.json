@@ -1,0 +1,11 @@
+{
+  "button_click": {
+    "category": "master",
+    "sounds": [
+      {
+        "name": "flashback_inventory_plus:button_click",
+        "stream": false
+      }
+    ]
+  }
+}
