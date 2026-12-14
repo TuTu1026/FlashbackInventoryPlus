@@ -39,14 +39,30 @@ public final class Recorder {
         /** One tick's worth of 60 Hz cursor samples, interleaved x,y. */
         void mouse(float[] trace);
 
+        /**
+         * One tick's worth of 60 Hz shoulder camera samples, interleaved x, y, z, yaw, pitch. Written
+         * only while the shoulder perspective was active; absent otherwise.
+         */
+        void camera(double[] trace);
+
         /** The recorded player's death: message + hardcore flag, written once. */
         void death(DeathInfo info);
 
         /** The {@code /title} overlay: main title, subtitle, timings and remaining display time. */
         void title(com.flashbackinventoryplus.data.TitleData data);
 
+        /** HUD text above the hotbar: action bar line plus the recent-chat block. */
+        void hudText(com.flashbackinventoryplus.data.HudTextData data);
+
         /** One short UI sound fired this tick (button click feedback). */
         void sound(com.flashbackinventoryplus.data.SoundData data);
+
+        /**
+         * One client-local sound with its world position (hurt, death, pickup, level-up...). These are
+         * played by the local client through {@code ClientLevel.playLocalSound}, so the packet stream
+         * never carries them and the replay has to restore them itself.
+         */
+        void localSound(com.flashbackinventoryplus.data.LocalSoundData data);
     }
 
     private static Recorder instance;
@@ -73,6 +89,8 @@ public final class Recorder {
     private boolean deathRecorded;
     private com.flashbackinventoryplus.data.TitleData lastTitle;
     private boolean titleValid;
+    private com.flashbackinventoryplus.data.HudTextData lastHudText;
+    private boolean hudTextValid;
     private Object lastRecorder;
     private boolean warnedNoRecorder;
     private boolean warnedNotReady;
@@ -170,6 +188,48 @@ public final class Recorder {
     }
 
     /**
+     * Called from the local-sound mixin on {@code ClientLevel.playLocalSound}, i.e. for the sounds the
+     * local client plays for itself: hurt, death, pickup, level-up, the {@code /title} chime.
+     *
+     * <p>While recording these are written to their own channel with their world position. While a
+     * replay is running the same call is used in reverse: the sound is handed to the controller so it
+     * can tell that the replay already produced this sound by itself and skip its own copy instead of
+     * stacking a second one on top.</p>
+     */
+    public static void onLocalSound(net.minecraft.sounds.SoundEvent sound,
+                                    net.minecraft.sounds.SoundSource source,
+                                    float volume, float pitch,
+                                    double x, double y, double z) {
+        if (sound == null) {
+            return;
+        }
+        String location = sound.getLocation().toString();
+        if (com.flashbackinventoryplus.compat.FlashbackBridge.isInReplay()) {
+            com.flashbackinventoryplus.replay.ReplayGuiController.noteReplayedLocalSound(location);
+            return;
+        }
+        if (!recordingArmed()) {
+            return;
+        }
+        if (volume <= 0.0f || pitch <= 0.0f) {
+            return;
+        }
+        if (com.flashbackinventoryplus.config.PlusConfig.get().debugLog && localSoundLogged < 40) {
+            localSoundLogged++;
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] captured local sound: {} source={} vol={} pitch={} at {},{},{}",
+                    location, source, volume, pitch,
+                    String.format(java.util.Locale.ROOT, "%.2f", x),
+                    String.format(java.util.Locale.ROOT, "%.2f", y),
+                    String.format(java.util.Locale.ROOT, "%.2f", z));
+        }
+        sinkSafe().localSound(new com.flashbackinventoryplus.data.LocalSoundData(
+                location, source == null ? 0 : source.ordinal(), volume, pitch, x, y, z));
+    }
+
+    private static int localSoundLogged = 0;
+
+    /**
      * Reads the read-only book's current page. Match by intermediary name first, then Mojang name,
      * then fall back to "first non-static int that is not the cached-page field". Runtime mappings
      * can expose either naming scheme, so a single name lookup silently returns nothing and the
@@ -250,13 +310,22 @@ public final class Recorder {
         @Override public void mouse(float[] trace) {
         }
 
+        @Override public void camera(double[] trace) {
+        }
+
         @Override public void death(com.flashbackinventoryplus.data.DeathInfo info) {
         }
 
         @Override public void title(com.flashbackinventoryplus.data.TitleData data) {
         }
 
+        @Override public void hudText(com.flashbackinventoryplus.data.HudTextData data) {
+        }
+
         @Override public void sound(com.flashbackinventoryplus.data.SoundData data) {
+        }
+
+        @Override public void localSound(com.flashbackinventoryplus.data.LocalSoundData data) {
         }
     };
 
@@ -277,15 +346,19 @@ public final class Recorder {
         instance.playerHashValid = false;
         instance.lastKeys = List.of();
         instance.deathRecorded = false;
+        instance.lastHudText = null;
+        instance.hudTextValid = false;
         instance.lastTitle = null;
         instance.titleValid = false;
         rawSoundLogged = 0;
+        localSoundLogged = 0;
         instance.scanner.reset();
     }
 
     private void tick() {
         if (FlashbackBridge.isInReplay()) {
             MouseSampler.setArmed(false);
+            CameraSampler.setArmed(false);
             return;
         }
         Object recorder = FlashbackBridge.recorder();
@@ -297,6 +370,7 @@ public final class Recorder {
             }
             lastRecorder = null;
             MouseSampler.setArmed(false);
+            CameraSampler.setArmed(false);
             return;
         }
         if (recorder != lastRecorder) {
@@ -305,12 +379,16 @@ public final class Recorder {
             warnedNoRecorder = false;
             warnedNotReady = false;
             MouseSampler.reset();
+            CameraSampler.reset();
             resetSession();
         }
         // Armed = "a recording exists and can be written to". Deliberately independent of isPaused:
         // the pause-screen override (ScreenPauseMixin) has to be able to un-pause the world, and it
         // is exactly during a paused, still-armed recording that this matters.
         MouseSampler.setArmed(FlashbackBridge.readyToWrite(recorder));
+        // The shoulder camera trace is armed on the same schedule as the cursor trace: a recording
+        // that cannot be written to must not keep sampling either.
+        CameraSampler.setArmed(FlashbackBridge.readyToWrite(recorder));
         if (!FlashbackBridge.readyToWrite(recorder) || FlashbackBridge.isPaused(recorder)) {
             if (!warnedNotReady) {
                 warnedNotReady = true;
@@ -338,8 +416,12 @@ public final class Recorder {
         if (guiRecording) {
             recordKeys();
             flushCursor();
+            // Camera fidelity does not depend on the GUI: a survival recording is the normal case,
+            // but a creative session is still worth replaying with the exact shoulder view.
+            flushCamera();
             if (PlusConfig.get().recordText) {
                 recordTitle();
+                recordHudText();
             }
         }
         if (!PlusConfig.get().recordGui || !guiRecording) {
@@ -370,6 +452,8 @@ public final class Recorder {
                 sink.gui(GuiFrame.closed(0));
                 emittedClosed = true;
             }
+            // A screen that closed mid-drag leaves a half-finished sweep behind; drop it.
+            com.flashbackinventoryplus.record.DragCapture.reset();
             lastScreen = null;
             lastMenuId = Integer.MIN_VALUE;
             lastMenuClass = "";
@@ -398,6 +482,22 @@ public final class Recorder {
         captureHorseAttachments(currentMenu(player, screen), capturedFields);
         captureBookView(screen, capturedFields);
         captureRecipeBook(screen, capturedFields);
+
+        // A drag-split sweep rides along as a synthetic field: the replay needs the order in which the
+        // slots were touched, which is not derivable from any slot contents.
+        // Two forms are written:
+        //   screen.__dragLive  - the sweep as it stands at this tick, while the button is still down.
+        //                        The menu only sees the gesture on release, so this is the only way the
+        //                        replay can show the split progressing instead of appearing afterwards.
+        //   screen.__dragSlots - the finished sweep, kept for older recordings and for exact final order.
+        String dragLive = com.flashbackinventoryplus.record.DragCapture.snapshot();
+        if (dragLive != null) {
+            capturedFields.add(new FieldEntry("screen.__dragLive", FieldEntry.STRING, dragLive));
+        }
+        String dragSweep = com.flashbackinventoryplus.record.DragCapture.takePending();
+        if (dragSweep != null) {
+            capturedFields.add(new FieldEntry("screen.__dragSlots", FieldEntry.STRING, dragSweep));
+        }
 
         // Stonecutter recipe results cannot be recomputed reliably in a replay world, so record the
         // result stacks as synthetic slots (index >= 1000) alongside the selected index.
@@ -695,6 +795,24 @@ public final class Recorder {
 
     // ------------------------------------------------------------------ player / keys
 
+    /**
+     * Ships the 60 Hz shoulder camera samples collected since the previous tick. Empty unless the
+     * shoulder perspective was active, so every other recording stays exactly as it was.
+     */
+    private void flushCamera() {
+        double[] trace = CameraSampler.drain();
+        if (trace == null) {
+            return;
+        }
+        try {
+            sink.camera(trace);
+        } catch (Throwable t) {
+            if (PlusConfig.get().debugLog) {
+                com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.warn("camera trace write failed", t);
+            }
+        }
+    }
+
     /** Ships the 50 Hz cursor samples collected since the previous tick (one action per tick). */
     private void flushCursor() {
         float[] trace = MouseSampler.drain();
@@ -733,7 +851,8 @@ public final class Recorder {
         try {
             message = player.getCombatTracker().getDeathMessage().getString();
         } catch (Throwable t) {
-            message = player.getName().getString() + " 死了";
+            message = net.minecraft.network.chat.Component
+                    .translatable("death.attack.generic", player.getDisplayName()).getString();
         }
         boolean hardcore = false;
         try {
@@ -756,6 +875,20 @@ public final class Recorder {
             titleValid = true;
             lastTitle = data;
             sink.title(data);
+        }
+    }
+
+    /**
+     * Everything the HUD draws above the hotbar outside of {@code /title}: the action-bar line and the
+     * recent-chat block. Written on change only, so a quiet tick costs nothing; the action-bar
+     * countdown makes that once per tick while a line is up, which is what reproduces its fade.
+     */
+    private void recordHudText() {
+        com.flashbackinventoryplus.data.HudTextData data = HudTextCapture.capture();
+        if (!hudTextValid || !data.equals(lastHudText)) {
+            hudTextValid = true;
+            lastHudText = data;
+            sink.hudText(data);
         }
     }
 

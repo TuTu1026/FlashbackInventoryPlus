@@ -95,6 +95,14 @@ public final class ReplayScreenFactory {
         Class<?> screenType = resolve(state.screenClass);
         int containerSize = Math.max(0, state.slots.size() - 36);
 
+        // The death screen belongs to ReplayGuiController.drawDeathScreen, which knows the recorded
+        // cause of death. Rebuilding it generically here produced a DeathScreen whose constructor
+        // argument was the captured screen *title* ("You died!"), so that text showed up as the cause
+        // line as well. Declining the rebuild hands the screen back to the dedicated path.
+        if (screenType == net.minecraft.client.gui.screens.DeathScreen.class) {
+            return new Built(null, null, "death-screen");
+        }
+
         SimpleContainer container = new SimpleContainer(Math.max(1, containerSize));
         for (SlotData slot : state.slots) {
             if (slot.index() < containerSize) {
@@ -104,12 +112,32 @@ public final class ReplayScreenFactory {
         SimpleContainerDataHolder data = new SimpleContainerDataHolder(state.data);
 
         AbstractContainerMenu menu = buildMenu(menuType, player, inventory, container, containerSize, data, state);
+        // Mods are open-ended, so a hand-written dispatch can never cover them. When the recorded
+        // menu class is unknown (or the vanilla dispatch declined it), let the generic builder try:
+        // it fills a constructor purely by parameter type, which is enough to make the mod's own
+        // screen accept the menu it expects.
+        String modNote = "";
+        if (menu == null) {
+            ModScreenCompat.Context context = new ModScreenCompat.Context(
+                    player, inventory, container, containerSize, data, state, state.title, null);
+            AbstractContainerMenu generic = ModScreenCompat.buildMenu(state.menuClass, context);
+            if (generic != null) {
+                menu = generic;
+                modNote = " (generic menu)";
+            }
+        }
         if (menu != null) {
             applySlots(menu, state);
             applyData(menu, state);
         }
 
         Screen screen = buildScreen(screenType, state.screenClass, menu, player, inventory, state.title, state);
+        if (screen == null) {
+            // Last resort before the shim: open the recorded mod screen class itself.
+            ModScreenCompat.Context context = new ModScreenCompat.Context(
+                    player, inventory, container, containerSize, data, state, state.title, menu);
+            screen = ModScreenCompat.buildScreen(state.screenClass, context);
+        }
         if (screen == null) {
             if (menu != null) {
                 screen = new ReplayShimScreen(menu, inventory, Component.literal(state.title));
@@ -126,7 +154,7 @@ public final class ReplayScreenFactory {
         for (com.flashbackinventoryplus.data.FieldEntry entry : state.fields.values()) {
             StateCapture.apply(screen, menu, entry);
         }
-        return new Built(screen, menu, "ok");
+        return new Built(screen, menu, "ok" + modNote);
     }
 
     // ------------------------------------------------------------------ menus
@@ -494,14 +522,14 @@ public final class ReplayScreenFactory {
             if (screenType == LecternScreen.class) {
                 // The lectern preview is a read-only book view: reuse BookViewScreen (the same
                 // superclass LecternScreen extends) instead of the writable-book editor. The editor
-                // carries its own 署名/完成/取消/定稿 buttons that do not belong to a lectern and
-                // overlapped the page arrows. BookViewScreen only draws the page text + arrows;
-                // we add the lectern's own 完成 / 取书 buttons on top.
+                // carries its own sign / done / cancel / finalize buttons that do not belong to a
+                // lectern and overlapped the page arrows. BookViewScreen only draws the page text +
+                // arrows; we add the lectern's own done / take-book buttons on top.
                 return buildBookView(state, true);
             }
             if (screenType == net.minecraft.client.gui.screens.inventory.BookEditScreen.class) {                // The book's pages/title/current page arrive as ordinary captured fields; the screen
                 // only has to exist with a writable book in hand so those fields have somewhere to go.
-                // The player argument is what the signing page prints as the author ("<name> 著"),
+                // The player argument is what the signing page prints as the author ("by &lt;name&gt;"),
                 // so it has to be the *recorded* player, not the replay's "Replay Viewer" stand-in.
                 return new net.minecraft.client.gui.screens.inventory.BookEditScreen(
                         recordedPlayer(player, state),
@@ -566,7 +594,7 @@ public final class ReplayScreenFactory {
             }
             net.minecraft.client.gui.screens.inventory.BookViewScreen screen =
                     new net.minecraft.client.gui.screens.inventory.BookViewScreen(access);
-            screen.setPage(state.fieldInt("screen.__bookPage", 0));
+            applyInitialPage(screen, state.fieldInt("screen.__bookPage", 0));
             if (lectern) {
                 decorateLecternButtons(screen, state);
             }
@@ -578,10 +606,10 @@ public final class ReplayScreenFactory {
     }
 
     /**
-     * Mirrors {@code LecternScreen.createMenuControls}: two buttons at y=196, left 「完成」 and
-     * right 「取书」. The base {@code BookViewScreen} only adds one 完成 button at y=200; that stray
-     * widget is relabeled and reused as the left button, and the 取书 button is appended to match the
-     * recorded lectern layout. Buttons are added after the screen's own {@code init} has run; the
+     * Mirrors {@code LecternScreen.createMenuControls}: two buttons at y=196, left "Done" and
+     * right "Take Book". The base {@code BookViewScreen} only adds one Done button at y=200; that
+     * stray widget is relabeled and reused as the left button, and the take-book button is appended
+     * to match the recorded lectern layout. Buttons are added after the screen's own {@code init} has run; the
      * controller re-runs {@code init} on resize, so this is re-applied per frame from the field
      * restore path below.
      */
@@ -590,6 +618,56 @@ public final class ReplayScreenFactory {
         if (screen instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen bvs
                 && state.screenClass.equals("net.minecraft.class_3935")) {
             decorateLecternButtons(bvs, state);
+        }
+    }
+
+    /**
+     * Sets the page a freshly constructed {@code BookViewScreen} should open on.
+     *
+     * <p>{@code setPage} must not be used here: it calls {@code updateButtonVisibility}, and the
+     * arrow buttons are only created by {@code init}, which has not run yet. That threw
+     * {@code NullPointerException: Cannot assign field "field_22764" because "this.field_17122" is
+     * null} for every recorded page above 0 and aborted the whole screen rebuild. The page fields are
+     * written directly instead; {@link #syncBookView} pushes the recording's page again each frame
+     * once the buttons exist.</p>
+     */
+    private static void applyInitialPage(net.minecraft.client.gui.screens.inventory.BookViewScreen screen,
+                                         int page) {
+        if (page <= 0) {
+            return;
+        }
+        boolean applied = false;
+        try {
+            java.lang.reflect.Field current = com.flashbackinventoryplus.util.Reflect.findField(
+                    screen.getClass(), "field_17119");
+            if (current == null) {
+                current = com.flashbackinventoryplus.util.Reflect.findField(screen.getClass(), "currentPage");
+            }
+            if (current != null) {
+                current.setAccessible(true);
+                current.setInt(screen, page);
+                applied = true;
+            }
+            java.lang.reflect.Field cached = com.flashbackinventoryplus.util.Reflect.findField(
+                    screen.getClass(), "field_17121");
+            if (cached == null) {
+                cached = com.flashbackinventoryplus.util.Reflect.findField(screen.getClass(), "cachedPage");
+            }
+            if (cached != null) {
+                cached.setAccessible(true);
+                cached.setInt(screen, -1);
+            }
+        } catch (Throwable ignored) {
+            applied = false;
+        }
+        if (!applied) {
+            // Last resort: the field names moved. setPage would NPE, so swallow and let the first
+            // synced frame (after init) set the page instead.
+            try {
+                screen.setPage(page);
+            } catch (Throwable ignored) {
+                // first frame will fix the page
+            }
         }
     }
 
@@ -677,9 +755,9 @@ public final class ReplayScreenFactory {
             int leftX = width / 2 - 100;
             int rightX = width / 2 + 2;
             net.minecraft.client.gui.components.Button done = net.minecraft.client.gui.components.Button.builder(
-                    Component.literal("完成"), noop).bounds(leftX, 196, 98, 20).build();
+                    Component.translatable("gui.done"), noop).bounds(leftX, 196, 98, 20).build();
             net.minecraft.client.gui.components.Button takeBook = net.minecraft.client.gui.components.Button.builder(
-                    Component.literal("取书"), noop).bounds(rightX, 196, 98, 20).build();
+                    Component.translatable("lectern.take_book"), noop).bounds(rightX, 196, 98, 20).build();
             ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
                     .flashbackinventoryplus$addRenderableWidget(done);
             ((com.flashbackinventoryplus.mixin.ScreenAccessor) screen)
@@ -694,8 +772,8 @@ public final class ReplayScreenFactory {
     /**
      * The entity the GUI timeline belongs to - i.e. the player who was recorded. Used wherever a
      * rebuilt screen prints the player's own name: {@code BookEditScreen} bakes
-     * {@code "{name} 著"} into {@code ownerText} in its constructor, so passing the viewer gives
-     * "Replay Viewer 著" instead of the recorded player's name.
+     * {@code "by <name>"} into {@code ownerText} in its constructor, so passing the viewer gives
+     * "by Replay Viewer" instead of the recorded player's name.
      */
     private static Player recordedPlayer(Player viewer, GuiState state) {
         try {

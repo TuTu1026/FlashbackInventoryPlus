@@ -30,11 +30,26 @@ public class ScreenPauseMixin {
 
     @Inject(method = "isPauseScreen", at = @At("HEAD"), cancellable = true, require = 0)
     private void flashbackinventoryplus$keepWorldTicking(CallbackInfoReturnable<Boolean> cir) {
+        Screen self = (Screen) (Object) this;
+        // A rebuilt screen was opened through Minecraft.setScreen during a replay. Vanilla pauses a
+        // single-player world for pause screens, which would stop the replay clock dead, so the
+        // answer is always "no" for the screen we own - exactly what multiplayer does.
+        if (com.flashbackinventoryplus.replay.RealScreenHost.owns(self)) {
+            cir.setReturnValue(false);
+            return;
+        }
         if (!MouseSampler.isArmed()) {
             return;
         }
-        Screen self = (Screen) (Object) this;
         if (self instanceof BookEditScreen || self instanceof AbstractSignEditScreen) {
+            cir.setReturnValue(false);
+            return;
+        }
+        // A written book pauses single player exactly like the book-and-quill does, and that pause is
+        // why a replayed book could never be previewed: the recording clock stood still while the
+        // player flipped pages, so only page one ever reached the file and every later click had
+        // nothing to replay. Multiplayer never pauses here, so this only restores that behaviour.
+        if (self instanceof net.minecraft.client.gui.screens.inventory.BookViewScreen) {
             cir.setReturnValue(false);
             return;
         }

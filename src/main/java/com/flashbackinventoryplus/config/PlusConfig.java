@@ -34,6 +34,26 @@ public final class PlusConfig {
     public boolean preserveGuiScale = true;
     public int keyOverlayFadeTicks = 10;
     public boolean debugLog = false;
+    /**
+     * The checkbox in Flashback's export window. When off, a video export leaves the GUI replay
+     * exactly as the viewer left it instead of switching it on for the duration of the run.
+     */
+    public boolean exportGuiReplay = true;
+
+    /**
+     * Whether the {@code Perspective} keyframe track may drive the camera. The matching checkbox
+     * lives next to the GUI replay one in Flashback's export window; when off, a Perspective track is
+     * ignored and the recorded F5 nodes keep the camera.
+     */
+    public boolean perspectiveKeyframes = true;
+
+    /**
+     * Let a rebuilt screen live a real screen lifecycle during replay: {@code added()} once,
+     * {@code tick()} once per replay tick, and {@code minecraft.screen} pointed at it while it
+     * renders. Mod screens that animate on open, or that only draw when they believe they are the
+     * current screen, need this; turn it off to fall back to pure manual rendering.
+     */
+    public boolean realOpenScreens = true;
 
     public static PlusConfig get() {
         if (instance == null) {

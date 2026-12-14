@@ -25,6 +25,11 @@ public final class StateCapture {
 
     private static final Map<Class<?>, List<Field>> SCALAR_CACHE = new ConcurrentHashMap<>();
 
+    /** Synthetic key: the text a widget shows ({@code AbstractWidget#getMessage}). */
+    private static final String WIDGET_LABEL = ".__label";
+    /** Synthetic key prefix: the sprite set an icon button paints. */
+    private static final String WIDGET_SPRITES = ".__sprites.";
+
     private static final String[] SKIP_NAMES = {
             "minecraft", "font", "children", "renderables", "narratables", "screen", "menu",
             "player", "level", "guiGraphics", "pose", "bufferSource", "sprite", "tooltip"
@@ -48,18 +53,98 @@ public final class StateCapture {
                 if (child == null) {
                     continue;
                 }
-                captureObject(child, "child" + i + "." + child.getClass().getSimpleName(), out);
+                String prefix = "child" + i + "." + child.getClass().getSimpleName();
+                captureObject(child, prefix, out);
+                captureWidgetExtras(child, prefix, out);
             }
         }
         return out;
+    }
+
+    /**
+     * Records what a widget <em>shows</em> rather than what it stores: its label and, for icon buttons,
+     * the sprite it paints.
+     *
+     * <p>Both live in object-typed fields ({@code Component} message, {@code WidgetSprites}), which the
+     * scalar pass deliberately skips - so before this a rebuilt button came back with an empty face:
+     * a mod container with "Extract" / "Insert" buttons replayed as blank boxes, and an icon-only
+     * button (recipe-book arrows, page arrows) replayed as nothing at all.</p>
+     */
+    private static void captureWidgetExtras(Object child, String prefix, List<FieldEntry> out) {
+        if (!(child instanceof net.minecraft.client.gui.components.AbstractWidget widget)) {
+            return;
+        }
+        if (PlusConfig.get().recordText) {
+            try {
+                net.minecraft.network.chat.Component message = widget.getMessage();
+                String label = message == null ? "" : message.getString();
+                if (!label.isBlank()) {
+                    out.add(new FieldEntry(prefix + WIDGET_LABEL, FieldEntry.STRING, clamp(label)));
+                }
+            } catch (Throwable ignored) {
+                // an unreadable label just stays empty, same as before this channel existed
+            }
+        }
+        try {
+            for (Field f : Reflect.instanceFields(widget.getClass())) {
+                Object value = Reflect.get(widget, f);
+                if (value instanceof net.minecraft.client.gui.components.WidgetSprites sprites) {
+                    out.add(new FieldEntry(prefix + WIDGET_SPRITES + f.getName(), FieldEntry.STRING_LIST,
+                            joinSprites(sprites)));
+                }
+            }
+        } catch (Throwable ignored) {
+            // icon-less widgets simply keep whatever sprite the rebuilt button was constructed with
+        }
+    }
+
+    private static String joinSprites(net.minecraft.client.gui.components.WidgetSprites sprites) {
+        return sprites.enabled() + "\u0001" + sprites.disabled() + "\u0001"
+                + sprites.enabledFocused() + "\u0001" + sprites.disabledFocused();
     }
 
     public static List<FieldEntry> captureMenu(Object menu) {
         List<FieldEntry> out = new ArrayList<>();
         if (menu != null) {
             captureObject(menu, "menu", out);
+            captureSlotContainers(menu, out);
         }
         return out;
+    }
+
+    /**
+     * Records which class actually backs the menu's own slots, so the replay can hand a mod menu the
+     * container type it casts its constructor argument to.
+     *
+     * <p>The player's own inventory container is skipped on purpose: {@code Inventory} is always
+     * available on the replay side, and reporting it would hide a mod container behind it.</p>
+     */
+    private static void captureSlotContainers(Object menu, List<FieldEntry> out) {
+        try {
+            if (!(menu instanceof net.minecraft.world.inventory.AbstractContainerMenu containerMenu)) {
+                return;
+            }
+            for (net.minecraft.world.inventory.Slot slot : containerMenu.slots) {
+                Object container = slot.container;
+                if (container == null) {
+                    continue;
+                }
+                Class<?> type = container.getClass();
+                // Vanilla menus are rebuilt by the hand-written dispatch, and the player inventory is
+                // always available; only a mod container needs its class name carried over.
+                if (!isModContainer(type)) {
+                    continue;
+                }
+                out.add(new FieldEntry("menu.__slotContainerClass", FieldEntry.STRING, type.getName()));
+                return;
+            }
+        } catch (Throwable ignored) {
+            // a menu whose slot list is not readable just loses this hint
+        }
+    }
+
+    private static boolean isModContainer(Class<?> type) {
+        return !type.getName().startsWith("net.minecraft.");
     }
 
     /**
@@ -206,11 +291,55 @@ public final class StateCapture {
                 if (children == null || index < 0 || index >= children.size()) {
                     return;
                 }
-                setField(children.get(index), path.substring(second + 1), entry);
+                Object child = children.get(index);
+                String rest = path.substring(second + 1);
+                if (applyWidgetExtra(child, rest, entry)) {
+                    return;
+                }
+                setField(child, rest, entry);
             }
         } catch (Throwable ignored) {
             // a mod screen that no longer has this field must not break the render
         }
+    }
+
+    /**
+     * Restores a widget's label or icon from its synthetic key. Returns {@code false} when the key is
+     * not one of ours, so the caller falls through to the ordinary scalar write-back.
+     */
+    private static boolean applyWidgetExtra(Object child, String rest, FieldEntry entry) {
+        if (!(child instanceof net.minecraft.client.gui.components.AbstractWidget widget)) {
+            return false;
+        }
+        if (WIDGET_LABEL.equals(rest)) {
+            if (!PlusConfig.get().recordText) {
+                return true;
+            }
+            widget.setMessage(net.minecraft.network.chat.Component.literal(entry.value()));
+            return true;
+        }
+        if (rest.startsWith(WIDGET_SPRITES)) {
+            String fieldName = rest.substring(WIDGET_SPRITES.length());
+            Field f = Reflect.findField(widget.getClass(), fieldName);
+            if (f == null || f.getType() != net.minecraft.client.gui.components.WidgetSprites.class) {
+                return true;
+            }
+            String[] parts = entry.value().split("\u0001", -1);
+            if (parts.length < 4) {
+                return true;
+            }
+            net.minecraft.resources.ResourceLocation enabled = net.minecraft.resources.ResourceLocation.tryParse(parts[0]);
+            net.minecraft.resources.ResourceLocation disabled = net.minecraft.resources.ResourceLocation.tryParse(parts[1]);
+            net.minecraft.resources.ResourceLocation enabledFocused = net.minecraft.resources.ResourceLocation.tryParse(parts[2]);
+            net.minecraft.resources.ResourceLocation disabledFocused = net.minecraft.resources.ResourceLocation.tryParse(parts[3]);
+            if (enabled == null || disabled == null || enabledFocused == null || disabledFocused == null) {
+                return true;
+            }
+            Reflect.set(widget, f, new net.minecraft.client.gui.components.WidgetSprites(
+                    enabled, disabled, enabledFocused, disabledFocused));
+            return true;
+        }
+        return false;
     }
 
     private static void setField(Object owner, String fieldName, FieldEntry entry) {

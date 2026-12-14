@@ -3,7 +3,7 @@ package com.flashbackinventoryplus.data;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
 /**
- * One short UI sound that fired during recording - a button click ("哒") being the common case.
+ * One short UI sound that fired during recording - a button click being the common case.
  *
  * <p>The rebuilt screens are never actually clicked while replaying, so vanilla's
  * {@code playDownSound} never fires on its own; recording the sound event at click time and playing

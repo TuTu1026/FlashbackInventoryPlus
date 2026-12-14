@@ -67,4 +67,39 @@ public interface GuiTitleAccessor {
     /** Vanilla's own title drawing: {@code Gui.renderTitle}. */
     @Invoker("renderTitle")
     void flashbackinventoryplus$renderTitle(GuiGraphics graphics, DeltaTracker deltaTracker);
+
+    // ---------------------------------------------------------------- action bar overlay
+
+    /** The action-bar line ("Build height limit is 319", mod warnings, /title ... actionbar). */
+    @Accessor("overlayMessageString")
+    Component flashbackinventoryplus$getOverlayMessage();
+
+    @Accessor("overlayMessageString")
+    void flashbackinventoryplus$setOverlayMessage(Component message);
+
+    /** Ticks left before the action-bar line disappears; vanilla starts at 60. */
+    @Accessor("overlayMessageTime")
+    int flashbackinventoryplus$getOverlayMessageTime();
+
+    @Accessor("overlayMessageTime")
+    void flashbackinventoryplus$setOverlayMessageTime(int ticks);
+
+    /** Rainbow colour cycling, as requested by {@code /title ... actionbar} senders. */
+    @Accessor("animateOverlayMessageColor")
+    boolean flashbackinventoryplus$getAnimateOverlayColor();
+
+    @Accessor("animateOverlayMessageColor")
+    void flashbackinventoryplus$setAnimateOverlayColor(boolean animate);
+
+    /** Vanilla's HUD tick counter - chat fades are computed against it. */
+    @Accessor("tickCount")
+    int flashbackinventoryplus$getTickCount();
+
+    /** Vanilla's own action-bar drawing: {@code Gui.renderOverlayMessage}. */
+    @Invoker("renderOverlayMessage")
+    void flashbackinventoryplus$renderOverlayMessage(GuiGraphics graphics, DeltaTracker deltaTracker);
+
+    /** Vanilla's own chat drawing: {@code Gui.renderChat} (background box, opacity, fade). */
+    @Invoker("renderChat")
+    void flashbackinventoryplus$renderChat(GuiGraphics graphics, DeltaTracker deltaTracker);
 }

@@ -4,9 +4,12 @@ import com.flashbackinventoryplus.action.ActionContainerSnapshot;
 import com.flashbackinventoryplus.action.ActionDeath;
 import com.flashbackinventoryplus.action.ActionGuiFrame;
 import com.flashbackinventoryplus.action.ActionKeySnapshot;
+import com.flashbackinventoryplus.action.ActionCameraTrace;
+import com.flashbackinventoryplus.action.ActionLocalSound;
 import com.flashbackinventoryplus.action.ActionMouseTrace;
 import com.flashbackinventoryplus.action.ActionPlayerState;
 import com.flashbackinventoryplus.action.ActionSound;
+import com.flashbackinventoryplus.action.ActionHudText;
 import com.flashbackinventoryplus.action.ActionTitle;
 import com.flashbackinventoryplus.compat.FlashbackBridge;
 import com.flashbackinventoryplus.config.PlusConfig;
@@ -102,6 +105,7 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
         PlusConfig.get();
         Recorder.install(new RecordingSink());
         registerActions();
+        registerKeyframeTypes();
 
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.flashbackinventoryplus.toggle",
@@ -124,7 +128,7 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
             pollHotkeys(client);
         });
 
-        LOGGER.info("[FlashbackInventory+] ready (Flashback 0.39.x / MC 1.21.1)");
+        LOGGER.info("[FlashbackInventory+] ready (Flashback 0.39.x / MC 1.21-1.21.1)");
     }
 
     /**
@@ -222,7 +226,7 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
             ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                     ClientCommandManager.literal("fipa").executes(context -> {
                         context.getSource().sendFeedback(
-                                Component.literal("FlashbackInventoryPlus Author: 奕楷Yikai"));
+                                Component.literal("FlashbackInventoryPlus Author: \u5955\u6977Yikai"));
                         return 1;
                     })));
         } catch (Throwable t) {
@@ -238,12 +242,31 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
             ActionKeySnapshot.register();
             ActionContainerSnapshot.register();
             ActionMouseTrace.register();
+        ActionCameraTrace.register();
             ActionDeath.register();
-            ActionTitle.register();
+            ActionHudText.register();
+        ActionTitle.register();
             ActionSound.register();
-            LOGGER.info("[FlashbackInventory+] custom actions registered (gui_frame, player_state, key_snapshot, container_snapshot, mouse_trace, death, title, sound)");
+        ActionLocalSound.register();
+            LOGGER.info("[FlashbackInventory+] custom actions registered (gui_frame, player_state, key_snapshot, container_snapshot, mouse_trace, death, title, sound, local_sound)");
         } catch (Throwable t) {
             LOGGER.warn("[FlashbackInventory+] could not register custom actions", t);
+        }
+    }
+
+    /**
+     * Adds the FIP keyframe types to Flashback's timeline registry.
+     *
+     * <p>Registration has to happen once, early (before any project JSON is read), because a
+     * {@code Perspective} track is deserialised by looking its id up in this registry.</p>
+     */
+    private static void registerKeyframeTypes() {
+        try {
+            com.moulberry.flashback.keyframe.KeyframeRegistry.register(
+                    com.flashbackinventoryplus.keyframe.PerspectiveKeyframeType.INSTANCE);
+            LOGGER.info("[FlashbackInventory+] keyframe type registered: Perspective (id=perspective, values 1-3)");
+        } catch (Throwable t) {
+            LOGGER.warn("[FlashbackInventory+] could not register the Perspective keyframe type", t);
         }
     }
 
@@ -347,6 +370,19 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
         }
 
         @Override
+        public void hudText(com.flashbackinventoryplus.data.HudTextData data) {
+            PlayerContext context = context();
+            if (context == null || data == null) {
+                return;
+            }
+            ActionHudText.write((writer, buf) -> {
+                buf.writeUUID(context.player().getUUID());
+                buf.writeResourceLocation(context.dimension());
+                data.write(buf);
+            });
+        }
+
+        @Override
         public void mouse(float[] trace) {            PlayerContext context = context();            if (context == null || trace == null) {
                 return;
             }
@@ -362,12 +398,43 @@ public class FlashbackInventoryPlus implements ClientModInitializer {
         }
 
         @Override
+        public void camera(double[] trace) {
+            PlayerContext context = context();
+            if (context == null || trace == null) {
+                return;
+            }
+            int fields = com.flashbackinventoryplus.record.CameraSampler.FIELDS;
+            int count = Math.min(255, trace.length / fields);
+            ActionCameraTrace.write((writer, buf) -> {
+                buf.writeUUID(context.player().getUUID());
+                buf.writeResourceLocation(context.dimension());
+                buf.writeByte(count);
+                for (int i = 0; i < count * fields; i++) {
+                    buf.writeDouble(trace[i]);
+                }
+            });
+        }
+
+        @Override
         public void sound(com.flashbackinventoryplus.data.SoundData data) {
             PlayerContext context = context();
             if (context == null || data == null) {
                 return;
             }
             ActionSound.write((writer, buf) -> {
+                buf.writeUUID(context.player().getUUID());
+                buf.writeResourceLocation(context.dimension());
+                data.write(buf);
+            });
+        }
+
+        @Override
+        public void localSound(com.flashbackinventoryplus.data.LocalSoundData data) {
+            PlayerContext context = context();
+            if (context == null || data == null) {
+                return;
+            }
+            ActionLocalSound.write((writer, buf) -> {
                 buf.writeUUID(context.player().getUUID());
                 buf.writeResourceLocation(context.dimension());
                 data.write(buf);

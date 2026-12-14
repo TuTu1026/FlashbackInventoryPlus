@@ -13,7 +13,7 @@ import net.minecraft.world.level.Level;
 import java.util.UUID;
 
 /**
- * One short UI sound fired during recording (the button "哒").
+ * One short UI sound fired during recording (a button click).
  *
  * <p>Rebuilt screens are never actually clicked in a replay, so vanilla's button sound does not
  * fire by itself; this channel replays it at the recorded tick.</p>

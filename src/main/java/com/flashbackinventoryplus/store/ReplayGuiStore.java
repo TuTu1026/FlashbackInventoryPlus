@@ -34,13 +34,29 @@ public final class ReplayGuiStore {
     private static final ConcurrentHashMap<PlayerKey, List<Timed<KeySnapshot>>> KEYS = new ConcurrentHashMap<>();
     /** Cursor traces: one interleaved x,y array per recording tick (50 Hz sampling). */
     private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, float[]>> MOUSE = new ConcurrentHashMap<>();
+    /**
+     * Shoulder camera traces: one interleaved {@code x, y, z, yaw, pitch} array per recording tick,
+     * sampled at 60 Hz while the shoulder perspective was active. Empty for every recording that
+     * never used the shoulder view.
+     */
+    private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, double[]>> CAMERA =
+            new ConcurrentHashMap<>();
     /** Death records: one per death, latest at-or-before a tick wins. */
     private static final ConcurrentHashMap<PlayerKey, List<Timed<DeathInfo>>> DEATH = new ConcurrentHashMap<>();
     /** The /title overlay: one record per tick while it is on screen, latest wins. */
     private static final ConcurrentHashMap<PlayerKey, List<Timed<com.flashbackinventoryplus.data.TitleData>>> TITLE =
             new ConcurrentHashMap<>();
+    /** HUD text above the hotbar (action bar line + recent chat): one record per change. */
+    private static final ConcurrentHashMap<PlayerKey, List<Timed<com.flashbackinventoryplus.data.HudTextData>>> HUD_TEXT =
+            new ConcurrentHashMap<>();
     /** Short UI sounds fired on a tick (button clicks...): all sounds of one tick play together. */
     private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, List<com.flashbackinventoryplus.data.SoundData>>> SOUNDS =
+            new ConcurrentHashMap<>();
+    /**
+     * Client-local sounds (hurt, death, pickup, level-up...) with their world position, one bucket per
+     * tick. These never travel as packets, so nothing else in the replay can restore them.
+     */
+    private static final ConcurrentHashMap<PlayerKey, java.util.Map<Integer, List<com.flashbackinventoryplus.data.LocalSoundData>>> LOCAL_SOUNDS =
             new ConcurrentHashMap<>();
 
     private ReplayGuiStore() {
@@ -128,9 +144,72 @@ public final class ReplayGuiStore {
         return found == null ? List.of() : found;
     }
 
+    /** Records one client-local sound (hurt, death, pickup...) with the position it played from. */
+    public static void putLocalSound(UUID uuid, ResourceKey<Level> dimension, int tick,
+                                     com.flashbackinventoryplus.data.LocalSoundData data) {
+        if (data == null) {
+            return;
+        }
+        LOCAL_SOUNDS.computeIfAbsent(new PlayerKey(uuid, dimension), k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(tick, k -> new ArrayList<>())
+                .add(data);
+    }
+
+    /** Client-local sounds played exactly on this tick (each one replayed once, in recorded order). */
+    public static List<com.flashbackinventoryplus.data.LocalSoundData> localSoundsAt(
+            UUID uuid, ResourceKey<Level> dimension, int tick) {
+        PlayerKey key = resolveKey(LOCAL_SOUNDS, uuid, dimension);
+        if (key == null) {
+            return List.of();
+        }
+        java.util.Map<Integer, List<com.flashbackinventoryplus.data.LocalSoundData>> map = LOCAL_SOUNDS.get(key);
+        List<com.flashbackinventoryplus.data.LocalSoundData> found = map == null ? null : map.get(tick);
+        return found == null ? List.of() : found;
+    }
+
     /** The title overlay as it looked at this tick, or {@code null} when nothing was ever recorded. */
     public static com.flashbackinventoryplus.data.TitleData titleAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
         return latestAt(TITLE, resolveKey(TITLE, uuid, dimension), tick);
+    }
+
+    public static void putHudText(UUID uuid, ResourceKey<Level> dimension, int tick,
+                                  com.flashbackinventoryplus.data.HudTextData data) {
+        if (data == null) {
+            return;
+        }
+        add(HUD_TEXT, new PlayerKey(uuid, dimension), new Timed<>(tick, data));
+    }
+
+    /**
+     * HUD text above the hotbar (action bar line + recent chat) at this tick.
+     *
+     * <p>Falls back to an empty snapshot when the recording predates this channel, so old files replay
+     * exactly as before instead of showing something invented.</p>
+     */
+    public static com.flashbackinventoryplus.data.HudTextData hudTextAt(UUID uuid, ResourceKey<Level> dimension,
+                                                                       int tick) {
+        com.flashbackinventoryplus.data.HudTextData found =
+                latestAt(HUD_TEXT, resolveKey(HUD_TEXT, uuid, dimension), tick);
+        return found == null ? com.flashbackinventoryplus.data.HudTextData.EMPTY : found;
+    }
+
+    /**
+     * Tick of the HUD record that {@link #hudTextAt} would return, so chat ages can be carried forward
+     * after a seek instead of being frozen at capture time.
+     */
+    public static int hudTextRecordTick(UUID uuid, ResourceKey<Level> dimension, int tick) {
+        PlayerKey key = resolveKey(HUD_TEXT, uuid, dimension);
+        List<Timed<com.flashbackinventoryplus.data.HudTextData>> list = key == null ? null : HUD_TEXT.get(key);
+        if (list == null) {
+            return tick;
+        }
+        int best = Integer.MIN_VALUE;
+        for (Timed<com.flashbackinventoryplus.data.HudTextData> entry : list) {
+            if (entry.tick() <= tick && entry.tick() > best) {
+                best = entry.tick();
+            }
+        }
+        return best == Integer.MIN_VALUE ? tick : best;
     }
 
     /** The death record that applies at this tick, or {@code null} while the player is still alive. */
@@ -158,6 +237,72 @@ public final class ReplayGuiStore {
         }
         MOUSE.computeIfAbsent(new PlayerKey(uuid, dimension), k -> new java.util.concurrent.ConcurrentHashMap<>())
                 .put(tick, trace);
+    }
+
+    /** Stores one tick's shoulder camera trace ({@code x, y, z, yaw, pitch} per sample). */
+    public static void putCamera(UUID uuid, ResourceKey<Level> dimension, int tick, double[] trace) {
+        if (trace == null || trace.length < com.flashbackinventoryplus.record.CameraSampler.FIELDS) {
+            return;
+        }
+        CAMERA.computeIfAbsent(new PlayerKey(uuid, dimension), k -> new java.util.concurrent.ConcurrentHashMap<>())
+                .put(tick, trace);
+    }
+
+    /** True when a shoulder camera trace exists for exactly this tick. */
+    public static boolean hasCameraAt(UUID uuid, ResourceKey<Level> dimension, int tick) {
+        PlayerKey key = resolveKey(CAMERA, uuid, dimension);
+        if (key == null) {
+            return false;
+        }
+        java.util.Map<Integer, double[]> traces = CAMERA.get(key);
+        return traces != null && traces.get(tick) != null;
+    }
+
+    /**
+     * Camera pose for this tick at the given partial progress, interpolated between the 60 Hz samples
+     * of that tick. Yaw is interpolated the short way around so crossing +-180 does not spin the view.
+     *
+     * <p>Strictly this tick: a trace that stops because the shoulder view was turned off mid-recording
+     * must not be carried forward, or the camera would freeze at the shoulder pose while the rest of
+     * the recording is first person.</p>
+     */
+    public static boolean cameraAt(UUID uuid, ResourceKey<Level> dimension, int tick, float partial,
+                                   double[] out) {
+        PlayerKey key = resolveKey(CAMERA, uuid, dimension);
+        if (key == null) {
+            return false;
+        }
+        java.util.Map<Integer, double[]> traces = CAMERA.get(key);
+        if (traces == null || traces.isEmpty()) {
+            return false;
+        }
+        double[] trace = traces.get(tick);
+        int fields = com.flashbackinventoryplus.record.CameraSampler.FIELDS;
+        if (trace == null || trace.length < fields) {
+            return false;
+        }
+        int count = trace.length / fields;
+        double progress = Math.max(0.0f, Math.min(0.9999f, partial)) * count;
+        int first = (int) Math.floor(progress);
+        if (first >= count) {
+            first = count - 1;
+        }
+        int second = Math.min(first + 1, count - 1);
+        double fraction = progress - first;
+        int a = first * fields;
+        int b = second * fields;
+        for (int i = 0; i < 3; i++) {
+            out[i] = trace[a + i] + (trace[b + i] - trace[a + i]) * fraction;
+        }
+        out[3] = lerpAngle(trace[a + 3], trace[b + 3], fraction);
+        out[4] = trace[a + 4] + (trace[b + 4] - trace[a + 4]) * fraction;
+        return true;
+    }
+
+    /** Interpolates two yaw angles the short way around the circle. */
+    private static double lerpAngle(double from, double to, double fraction) {
+        double delta = ((to - from) % 360.0 + 540.0) % 360.0 - 180.0;
+        return from + delta * fraction;
     }
 
     // ------------------------------------------------------------------ reads
@@ -286,9 +431,12 @@ public final class ReplayGuiStore {
         CONTAINERS.clear();
         KEYS.clear();
         MOUSE.clear();
+        CAMERA.clear();
         DEATH.clear();
         TITLE.clear();
+        HUD_TEXT.clear();
         SOUNDS.clear();
+        LOCAL_SOUNDS.clear();
         lastGuiTick = -1;
         firstGuiFrameSeen = true;
     }

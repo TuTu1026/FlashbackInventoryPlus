@@ -1,28 +1,10 @@
-一.录制环节
-1.任意玩家打开GUI时,记录他的操作,一定要完整记录(千万不要忘了鼠标轨迹)
-玩家生存物品栏的27主槽、9快捷栏、4盔甲、1副手物品及快捷栏选中索引、2×2合成输入与输出预览、光标持有物品、创造模式物品栏的标签页与搜索框及滚动位置，箱子、陷阱箱、木桶、潜影盒的槽位物品与标题及光标位置，熔炉、高炉、烟熏炉的输入燃料输出物品与火焰及箭头进度，合成台3×3输入输出与配方书展开状态及选中配方和搜索文本，酿造台药水原料燃料槽与气泡进度及剩余时间，附魔台物品青金石槽与三个选项的等级需求及附魔列表和可用状态，铁砧输入输出与经验花费及可取状态，锻造台模板底物添加物输出，切石机输入输出与选中配方，砂轮输入输出，织布机旗帜染料图案与选中图案，制图台地图纸输出，讲台书本与当前页码，发射器投掷器9格，漏斗5格，合成器9槽物品及每槽禁用/解放位掩码，马鞍与盔甲槽且无背包，驴骡鞍槽及装备箱子时存在的15格物品栏，羊驼鞍槽及按强度决定的3/6/9/12/15格物品栏，骆驼鞍槽及9格物品栏，村民交易每个条目的第一第二输入与输出物品及uses和maxUses和tradeDisabled和specialPrice和demand和priceMultiplier与村民等级经验是否普通村民能否补货及当前选中交易索引和输入输出槽，快捷栏选中索引与9格内容，纸娃娃的装备槽与疾跑潜行飞行游泳使用格挡等姿态标志位，GUI鼠标光标坐标与十字准星坐标及动作栏标题HUD效果，当前焦点文本框与文本内容及光标位置和IME预编辑字符串及字符输入退格删除提交的时间戳事件，以及不在容器重建路径内需单独处理的创造模式物品栏、书本与笔、告示牌编辑、命令方块、结构方块、配方书覆盖层和模组配置屏幕。(如果Flashback原版可以记录的,忽略)
-2.扫描任意玩家周围12格容器(包括模组)的内容物
-3.当玩家与村民,流浪商人之类交互时,记录交易条目(也要记录当时滚动条的位置,以便回放时正常渲染)
-4.记录玩家打字时的输入法状态(即候选字之类)
-5.记录指令候选框(输入"/s"时聊天栏上方出现的"/setblock""/setworldrespawn"之类)
-6.正常玩游戏时,玩家鼠标悬浮到物品上时,会出现一个"悬浮标签"(上面有穿戴在...上生什么效果,名称或者玩家改过的名称等等)
-7.玩家饥饿值,饱和度,且兼容APPLE SKIN模组(如果原本就有当我没说)
-8.想出一种一般化的方式兼容所有mod,即使加装材质包和其他mod的GUI也能正常记录并还原
-9.记录视角切换,回放时还原(兼容Shoulder Surfing Reloaded模组)
-10.记录全键盘按键,复用"Flashback-Inventory"代码
-二.渲染环节
-1.只有在第一人称下(旁观玩家时),才渲染录制的GUI,玩家可以点按"`"键决定是否开启此功能,默认关闭
-2.正常玩游戏打开物品栏时，会出现一个纸娃娃(在物品栏偏左上角的位置)，会一直面对鼠标，这点需要在回放中还原
-3.渲染时,不能使用贴图或什么其他策略覆盖层渲染,所以回放时,我是真真切切地重新打开了GUI界面,右边的JEI界面与和原版无异的界面便是证明,所以这样"完美还原游戏时的状态"更易实现
-4.鼠标指针渲染的样子就是本机指针的样子,如果可以,调用系统文件
-5.鼠标指针实际的坐标在左上角,这点是常识
-6.为了使鼠标坐标不偏移,请将鼠标的判定面积改为左上角的3*3的9个像素的正方形,但实际渲染还是和我正常用电脑无异
-三.其他
-1.Flashback仓库:代码可复用
-2.版本号:FlashbackInventoryPlus-x.x.x-MCxx.xx
-四.挂起项
+一.人工备忘
 
-五.备忘（2026-12-06，基线 MC 1.21.1 / Fabric 0.20.1）
+1.兼容曲线面板、3D面板、全息面板等（任意冲突主动崩溃）
+2.模组(非"minecraft:"标签)无非就几项：容器\功能性方块需要兼容,要记录的无非就是内容物,进度条,输入框,按钮(以及上面的文字)这3项,而且在实现过程中都创建真Screen,基本不用做兼容,只要确保能打开(即能读取到操作)就行,回放时现场打开,录制时应实时记录打开的外部物品栏的代码层面上的名称,回放时打开即可(当然包括原版,但仍保留对讲台预览书操作的特殊处理),总结下来,就是读取变量状态(待验收)
+3.测试拾取提示和盔甲耐久提示能否在不做任何兼容的情况下运行
+
+二.AI备忘（2026-12-06，基线 MC 1.21.1 / Fabric 0.20.1）
 
 5.1 待评估实体 / 容器的回放可行性（按 2026-12-06 清单逐条结论）
 说明：回放界面重建分两条路径——①原版实体坐骑按录制 UUID 在回放世界解析后重建物品栏；②原版容器/菜单按真实 Screen/Menu 重建；模组菜单目前只走 buildModScreen 尽力而为，未做专门适配。
@@ -40,10 +22,23 @@
 1. 熔炉 / 高炉 / 烟熏炉配方书面板：第四轮修复。遗留 NPE 为 `filterButton`(field_3088, StateSwitchingButton)：`init` 仅当 `isVisibleAccordingToBookData()` 为真才调 `initVisuals`，回放世界配方本与录制不符，关闭态下 filterButton/searchBox 保持 null，首帧 render 即 NPE。现 `initRecipeBook` 在 `init` 之后无条件补调一次 `initVisuals`(method_2579) 建出 searchBox/filterButton/标签页，再按录制 `__recipeBookOpen` 写 `visible` 隐藏整板；每帧 `refreshRecipeBook` 重写可见性。反射字段/方法已沿超类链查找。新增诊断行 `initVisuals via ... searchBox=.. filterButton=..`。列表内容仍取决于回放世界已解锁配方本；待新回放验收关闭态无 NPE、未展开不置顶、展开位置跟随外部物品栏、格子填充。
 2. ~~切石机合成预览~~：已解决（2026-12-06 验收）。
 3. 讲台界面：第五轮修复。实测录制文件 `__bookPage` 全程为 0——录制侧按 intermediary 名 `field_17119` 反射未命中，兜底写成 0，回放自然停在第一页。现 `readBookCurrentPage` 先按 `field_17119`/`currentPage` 双名沿超类链查找，再兜底「首个非 static int 且排除 cachedPage/field_17121」；回放侧 `currentPageOf` 同口径。另：回放时真实 `mc.screen == null`，原生按键/点击链路到不了重建屏，故 KeyboardMixin/MouseMixin 在锁定下把 `keyPressed`/`mouseClicked`/`mouseReleased`/`mouseMoved` 按 GUI 缩放换算后转发给 `ReplayGuiController.replayScreen()`（切换/播放暂停/F1 仍放行）。待新回放验收：录制翻页后三页文本/页码/箭头正确，回放中按键/点箭头可翻页。
+   第九轮回归（2026-12-09 21:04:32 日志）：`screen.setPage(...)` 在建屏阶段抛 `NullPointerException: Cannot assign field "field_22764" because "this.field_17122" is null`（`class_3872.method_17059:155` ← `method_17556:105` ← `ReplayScreenFactory.buildBookView:569`），随后 `no screen: class_3935` 讲台整屏重建失败。原因：`setPage` 末尾会调 `updateButtonVisibility`，而箭头按钮只在 `init()` 里由 `createPageControlButtons()` 创建；工厂在 `new BookViewScreen(access)` 之后、`init()` 之前就 `setPage`，录制页 > 0 必炸（此前 `__bookPage` 恒为 0 所以从未暴露）。修法：新增 `applyInitialPage`，反射直写 `currentPage`（`field_17119`/`currentPage`）+ `cachedPage = -1`，不触发按钮刷新；`init()` 之后由逐帧 `syncBookView` 推页。仅当字段全找不到时才退回 `setPage` 并吞异常。
 4. ~~关闭 GUI 后回放界面残留~~：已解决（2026-12-06 验收）。
 5. UI 音效回放：第七轮。用户指定 `C:\Users\admin\Downloads\Click.ogg.mp3`（真 MP3，ID3 头），已用 ffmpeg 转 Vorbis OGG 打包进 `assets/flashback_inventory_plus/sounds/button_click.ogg`，`sounds.json` 映射 `button_click`。录制侧仍只录 `MASTER`/相对/已知 UI 事件，回放侧 `isWorldSound` 按 `block./entity./ambient./step./music./weather.` 前缀拒播世界声；**翻页声 `item.book.page_turn` 保留原版 `SoundEvents.BOOK_PAGE_TURN`**，其余通过过滤的 UI 事件一律播放打包的 `button_click` 剪辑，不再解析原版 SoundEvent（旧 `resolveSound`/`UI_BUTTON_CLICK` 回退已删）。实例按 `ResourceLocation` 构造（MASTER、relative、NONE 衰减、0 延迟、**looping=false**——首轮误把第 6 参 `looping` 传成 true 导致按钮声循环，已修）。SoundManager 经 sounds.json 定位资源，无需注册表条目。另新增 `AbstractWidgetMixin`：回放转发期间拦截 widget 原版 `playDownSound`，cancel 后由 `ReplayGuiController.playReplayClick()` 播统一剪辑，避免原版 UI 音叠加或 SoundManager 取不到被吞。环境/方块/实体声仍由 Flashback 原生回放。书与笔编辑屏（class_473）/告示牌编辑屏（class_498）/悬挂告示牌编辑屏（class_7744）工厂重建分支、构造参数、字段捕获均在位；原版告示牌编辑屏本身无按钮音效（关闭即退出），放置/交互告示牌的方块/实体声走原生回放。待含这两类界面的新回放复核：下方按钮点按只响一次自定义剪辑、翻页仍为原版翻页声。
 6. ~~附魔台 / 箱子悬停附魔书仅显书名，附魔行不显示~~：已解决（2026-12-06 验收）。
-7. Iris 光影下第一人称手不可见：排查结论——Iris 1.8.8 在 `isPackInUseQuick()` 为真时由 `MixinGameRenderer.iris$disableVanillaHandRendering` 直接 return 取消原版 `ItemInHandRenderer.renderHandsWithItems`，改由自有 `HandRenderer`(`renderSolid`/`renderTranslucent` 双 `FullyBufferedMultiBufferSource`) 重放；`MixinItemInHandRenderer.iris$skipTranslucentHands` 按 `HandRenderer.isHandTranslucent(arm)` 与 `isRenderingSolid()` 归属跳过半透明手。Flashback 侧 `MixinItemInHandRenderer` 按回放玩家主/副手物品与存活状态 `evaluateWhichHandsToRender`，回放玩家为 `MixinRemotePlayer` 远程实例；FIP 当前无手部 hook。当前本机 `iris.properties` 为 `enableShaders=false`（光影关），日志基线未复现手部缺失。需在开启 ComplementaryReimagined 光影的回放中复现（手模型不画 / 持物不可见 / 缓冲归属丢），再定 FIP 注入点；上游 Flashback 手部渲染绕过 Iris pass 属上游缺口。挂起兼容，待光影复现。
+7. Iris 光影下第一人称手不可见：第八轮，已定位并修复。反编译 Iris 1.8.8 `HandRenderer` 得到完整判定链——`canRender` 是 7 项 AND：`GameRendererAccessor.getRenderHand()`、`!camera.isDetached()`、`camera.getEntity() instanceof Player`、`!getPanoramicMode()`、`!options.hideGui`、`!living.isInvisible()`、`gameMode.getPlayerMode() != SPECTATOR`；`renderSolid`/`renderTranslucent` 首行即 `if (!canRender(...) || !Iris.isPackInUseQuick()) return;`，只有全通过才置 `ACTIVE` 并绘制（`ACTIVE` 又被 `MixinGameRenderer` 用来 override HAND_* shader key）。调用点确认在 `MixinLevelRenderer.iris$endLevelRender`（renderLevel TAIL），无条件调用，不额外设门。
+   根因两条：
+   (1) `getPlayerMode() == SPECTATOR`：Flashback 的 `MixinGameRenderer.getPlayerMode` 是把 `gameMode.getPlayerMode()` 的**调用点**包成"返回被录制玩家的游戏模式"，而该 wrap 只覆盖 `GameRenderer` 内部那一处；Iris 是从自己的类里调 `gameMode.getPlayerMode()`，拿到的仍是旁观者视角的 `SPECTATOR` → `canRender` 恒假 → 手整只不画。原版路径没有这个问题，所以**只有开光影才没手**。
+   (2) `renderSolid`/`renderTranslucent` 重放时传的是 `Minecraft.player`（`class_310.field_1724`，回放观看者的替身实体），Flashback 的 `renderItemInHand_renderHandsWithItems` 参数替换同样只覆盖原版那一个调用点；即便把 (1) 放过去，画出来的也是观看者的空手，不是被录制玩家的手持物。
+   修复（三层，均不依赖 Iris/Flashback 编译期类）：
+   - `mixin/iris/IrisHandRendererMixin`：`@Pseudo @Mixin(targets="net.irisshaders.iris.pathways.HandRenderer", remap=false)`，`canRender` RETURN 注入，为假时问 `IrisHandCompat.allowReplayHand()`；该判定重跑除"旁观模式"外的全部条件（含 `GameRendererHandAccessor` 读 `renderHand`，保证望远镜缩放 pass 依然不画手）。`isHandTranslucent` HEAD 注入（`require=0`，失败不连累门禁）：回放里按被录制玩家手持物判半透明，否则玻璃/冰会被画进 solid pass。
+   - `mixin/ItemInHandRendererReplayMixin`：拦 `ItemInHandRenderer.renderHandsWithItems` HEAD，回放中改走 Flashback 自己的 `flashback$renderHandsWithItems(float, PoseStack, MultiBufferSource.BufferSource, AbstractClientPlayer, int, Set<InteractionHand>)`（反射取方法，`compat/IrisHandCompat` 缓存 Method + 重入保护），即无光影路径用的同一套实现；因此 Iris 的 hand pass 也画的是被录制玩家。调用失败自动退回原版（宁可空手也不消失）。
+   - `mixin/GameRendererHandAccessor`：`@Accessor("renderHand")`，避免反射取私有字段。
+   配置：新增 `flashback_inventory_plus.iris.mixins.json`（`required:false`，Iris 缺席时静默跳过），`fabric.mod.json` 的 mixins 数组加第二项。日志验证点：`[FlashbackInventory+] iris hand: spectator gate bypassed ...` 与 `iris hand: drawing the recorded hand of ...`。
+   第九轮（2026-12-09 21:0x 日志定位，21:2x 用户验收通过）：另外两条才是"手仍不可见"的直接原因。
+   (3) 反射签名错：`flashback$renderHandsWithItems` 第 4 参是 `AbstractClientPlayer`（`class_742`），不是 `Player`（`class_1657`）；旧代码按 `Player.class` 找 → `NoSuchMethodException`（日志原文可见）→ 回退原版。现改为遍历 `ItemInHandRenderer.getMethods()`，按名字 + 形状（6 参、`[1]=PoseStack`、`[2]=MultiBufferSource$BufferSource`、`[4]=int`、`[5]=Set`）匹配，再用 `param[3].isInstance(player)` 校验。第 6 参传 `null` 安全：ext 方法体 offset 68 有 `ifnull` 跳过 `hands.contains` 分支。
+   (4) 未 flush 的缓冲区吞手（最隐蔽，也是"没开光影也没手"的答案）：Iris 的 `renderSolid`/`renderTranslucent` 传的是 `bufferSource.getUnflushableWrapper()`，这些批次不会被普通 `endBatch()` 刷出，只能由 Iris hand pass 在 `ACTIVE` 之后 flush；而 `renderSolid` 首行是 `if (!canRender(...) || !Iris.isPackInUseQuick()) return;`。上一轮把 `canRender` 强改 true 后，序列变成"canRender 通过 → `!isPackInUseQuick()` 立刻 return"，手被塞进永不刷新的缓冲区 → 整只手凭空消失。故 `allowReplayHand()` 现在必须要求 `Iris.isPackInUseQuick() == true` 才放行，否则交回原版路径。
+   环境事实（勿再踩）：`ComplementaryReimagined_r5.10.1.zip` 属 26.x / 1.21.9+ 线，内部含 `BIOME_PALE_GARDEN`(55)/`BIOME_SULFUR_CAVES`(56)/`BIOME_ICE_CAVES`(57) 与 `endFlashIntensity`，在 1.21.1 + Iris 1.8.8 下 `CustomUniforms` 必抛 `Unknown variable`，管线建不起来并把 `iris.properties` 的 `enableShaders` 写回 false（表现为"以为开了光影其实没开"，会掩盖我们自己的 bug）。改用 `ComplementaryReimagined_r5.5.1.zip`（兼容 1.21–1.21.9）后手部正常，用户确认成功。Iris 1.8.8 保留不动。
 8. 坐骑界面（马/驴/骡/羊驼/骆驼）依赖回放世界里存在该实体；实体缺失时界面无法重建。
 
 5.3 Modrinth 未检索到 / 无 1.21.1 Fabric 包的清单（dryrun hasFab1211=NO）
@@ -68,4 +63,644 @@
 - Nethers Delight → Nethers Delight Refabricated（Refabricated 移植）
 - Goblin Traders → 有 Fabric 端发布，检索 slug 未命中，需按英文名重新检索
 - 其余 5.3 条目目前未见可靠 Fabric 1.21.1 适配，落地前先在 Modrinth / GitHub 核实版本与稳定性。
+5.5 本轮（2026-12-10，第一节第 2 / 3 / 5 / 6 项）
+3. 提示词归档：本轮用户原话已按要求先空一行追加进 PROMPT.txt（现 213 行）。规则固定：每轮先读 PROMPT.txt 现状，再追加，追加前空一行。
+2. 拖拽平均分配的过程（已实现，待验收）
+   - 结论：1.21 的 quick-craft 在服务端 `AbstractContainerMenu.clicked` 内一次性完成，客户端每个穿越只发一个 `ServerboundContainerClickPacket`，整串在同一 tick 落地；按 tick 采样 slot 内容永远只能看到终态，所以调 `keyframeIntervalTicks` 无效。
+   - 客户端唯一能看到拖拽顺序的地方是 `AbstractContainerMenu.quickcraftSlots`（`MultiPlayerGameMode.handleInventoryMouseClick` 会先本地调 `menu.clicked(...)`，预测成功该 set 会随光标增长）。
+   - 实现：`mixin/QuickCraftMixin`（`clicked` RETURN 注入）→ `record/DragCapture.sample`；set 清空即视为一次拖拽完成，≥2 个槽位才发布，顺序按 LinkedHashSet 记；`Recorder.recordScreen` 每 tick 取一次 `DragCapture.takePending()`，以合成字段 `screen.__dragSlots`（逗号分隔 slotId，类型 STRING）塞进当帧，不改存储格式。屏幕关闭时 `DragCapture.reset()`。
+   - 回放：`ReplayGuiController.animateDragSplit` 在 `applySlots` 之后按 2 帧/格把「尚未扫到的槽位」显示成「终态数量 - 1」，播完自动对齐终态；每帧都从 fresh 的终态重算，不污染录制数据。
+2/5/6 的 mixin 登记：主配置新增 `QuickCraftMixin`、`KeyframeTypeAdapterMixin`。
+5. 人称关键帧（已实现，待验收）
+   - 轨道名 `Perspective`，id `perspective`，图标 `F5`；值 1 第一人称 / 2 第二人称（正面）/ 3 第三人称背面 / 4 越肩（SSR）。未装 SSR 时 4 静默降级 3（`PerspectiveMode.clamp` + `apply` 二次判定）。
+   - 注册：`KeyframeRegistry.register(PerspectiveKeyframeType.INSTANCE)`（客户端初始化，`registerKeyframeTypes()`）。
+   - 互斥语义：只在 `Perspective` 轨道上没有任何关键帧时，录制期的 F5 节点（`PlayerState.perspective`）说了算；轨道一旦产出值（`PerspectiveMode.active()`，1s 新鲜度窗口，每帧被 `apply` 刷新），就整条时间轴接管，节点全部失效；回放倒退 seek 时清空接管状态。
+   - 关键坑：Flashback 的 `Keyframe$TypeAdapter` 序列化是硬编码 typeSwitch、反序列化按字符串 switch，未知类型走 default 抛异常。只注册 `KeyframeType` 会让「保存工程」在存在 Perspective 节点时直接失败。故新增 `mixin/KeyframeTypeAdapterMixin`（`serialize`/`deserialize` HEAD 注入），只拦自己的 `perspective` 类型，写 `{"type":"perspective","perspective":n}`。
+   - `MinecraftKeyframeHandler.supportedChanges` 是私有白名单，默认 `supportsHandler` 会拒绝我们的 change 类；本类型直接覆写 `supportsHandler` 返回 true（apply 只改客户端相机与 SSR 视角，不需要 handler 状态）。
+   - 导出窗口新增第二个勾选框 `Perspective keyframes (FIP)` → `PlusConfig.perspectiveKeyframes`；关掉后 `KeyframeChangePerspective.apply` 直接 clear，轨道失效、节点重新说话。
+   - 已知限制（有意的）：工程 JSON 里带 `perspective` 轨道后，没装 FIP 的客户端读同一工程会丢失该轨道（Flashback 的 TypeAdapter 不认识该 id）；装了 FIP 的客户端正常往返。
+6. 模组容器通用兼容（已实现第一版，待验收）
+   - 录制侧：`screenClass`/`menuClass` 原有；新增 `StateCapture.captureMenu` → `menu.__slotContainerClass`（首个非 `net.minecraft.*` 的 slot 容器类名），供回放时按类型还原容器。
+   - 回放侧：新增 `replay/ModScreenCompat`，按参数类型（Inventory / Player / Container / ContainerData / ContainerLevelAccess / Component / Level / ItemStack / 枚举 / 基元）填构造参数，构造器按参数个数从少到多尝试；菜单取「槽位数与录制完全一致」者，否则取最接近；屏幕优先 `(menu, inv, title)` 形状，且把已建菜单喂给任何 `AbstractContainerMenu` 子类型参数，避免 mod 强转失败。全部失败才回退 `ReplayShimScreen`。
+   - 状态还原仍走原有通用通道 `StateCapture.apply`（screen/child/menu 的标量字段），即「读取变量状态」。
+   - 讲台预览书仍走专用 `buildBookView(..., lectern=true)`，不被通用路径抢走。
+   - 诊断日志（每个类只打一次）：`[FlashbackInventory+] mod menu <类名>: ok via (int, Inventory)` / `approximate via slots=..` / `no constructor could be satisfied`，以及 `mod screen <类名>: ...`。下一轮排查看这几行即可。
+   - 待验证：真实 mod 容器（铜箱子等）能否打开；进度条/输入框靠 `data` 槽位 + 字段还原是否够；是否需要吃 `RegistryFriendlyByteBuf` 这一类的构造器（当前直接判为不可行）。
 
+5.6 2026-12-10 夜 第二轮修复（导出勾选框 / 拖拽 / 人称关键帧 / 标题图层 / 纸娃娃）
+   - 导出勾选框：`ImGui.checkbox(String, boolean)` 是 `nCheckbox(String, Z)Z` 的 native 直通，boolean 按值过 JNI，原生侧只回吐「本帧被点过的新值」，其余帧一律 false。旧代码把这个返回值当状态写回配置 → 点一次勾一帧、下一帧被写回 false（就是「1 tick 显示打勾然后跳没」）。改为只用 `checkbox(String, ImBoolean)`（`imgui.moulberry90.type.ImBoolean`，内部是 `boolean[] data`，按引用过 JNI，状态跨帧保留），每个标签一个独立 ImBoolean 实例，先 `set(config)` 再调用，调用后 `get()` 回写。
+   - 拖拽平均分配：真实故障是 `ConcurrentModificationException`——旧钩子挂在 `AbstractContainerMenu.clicked`，集成服务器的 `handleContainerClick` 也会走它，客户端/服务端两线程同时改静态 `LinkedHashSet`。改为钩 `AbstractContainerScreen`：`mouseClicked` TAIL 判 `isQuickCrafting` 后 `begin(carried, quickCraftingType)`；`mouseDragged` TAIL 把 `quickCraftSlots` 里「新出现」的槽位追加进有序表（1.21.1 的拖拽在屏幕侧累积、抬手时一次性下发，故只有这里能看到中间步骤）；`mouseReleased` HEAD 发布。载荷变成 `type:carried:slot,slot,...`，回放按 `getQuickCraftPlaceCount` 语义（0 均分 / 1 每格一个 / 2 填满）算「每格增量」，未扫到的格子显示 `final - gain`；动画在录制帧消失后继续跑 8 tick，保证肉眼可见。
+   - 人称关键帧「不起作用」的主因是配置：勾选框 bug 把 `perspectiveKeyframes` 写成 false，`KeyframeChangePerspective.apply` 直接 clear，轨道整条失效。现已把配置改回 true，并补诊断日志：值变化打 `perspective keyframe: n`，释放打 `released`，被配置关掉打一行 `track is OFF in the config`。
+   - 标题图层：`render()` 里 `renderRecordedTitle` 曾在 `drawRecordedGui` **之后**，所以标题压在物品栏上方。改为先标题后 GUI（死亡屏分支同理）。
+   - 纸娃娃抽搐：旧实现在 `renderBg` TAIL 又画了一遍录制玩家，与 vanilla 已画的替身重叠；EMF 让第二个头可见 → 左右抽。改为 `@Redirect` 掉 `renderBg` 里那一次 `renderEntityInInventoryFollowsMouse` 的实体参数（单次绘制、层级不变），TAIL 注入只作为 redirect 未命中时的兜底。
+   - 未解决（待用户澄清）：署名后的成书预览（`class_3872` BookViewScreen，回放 tick 4809 已能重建）中「外部物品栏没有体现」具体指哪一层 GUI。
+
+5.7 2026-12-11 夜 HUD 文本通道 + 按钮文字/图标记录（已部署，待验收）
+
+   A. 「物品栏上方的文字提示」这一整大类：从「完全没有」升级为「可回放」
+   - 结论先说：Flashback 本体没有任何 overlay/actionbar/chat 通道（jar 里只有 simple voice chat 相关类，没有 chat action），旧版本 FIP 也一条都没记，所以这类文字在回放和导出视频里 100% 丢失。现在补上了。
+   - 录制侧：不抓包、不认来源，直接按 tick 采样 `Gui` 的显示状态——`overlayMessageString` / `overlayMessageTime` / `animateOverlayMessageColor`（`record/HudTextCapture`）。因此「建筑高度上限是319格」「建筑高度下限是-64格」这类原版提示、任何 mod 调 `player.displayClientMessage(component, true)` 的提示、`/title ... actionbar`、切换快捷栏时的物品名弹字，全部自动覆盖，不需要为每个来源写规则。
+   - 聊天：同一帧顺带采样 `ChatComponent.allMessages`，每条存「文本 + 存在了多少 tick」，最多 200 行、每行 2000 字；超过 200 tick 的（原版早已淡出）不存。
+   - 通道：新增 `ActionHudText`（`flashbackinventoryplus:hud_text`，载荷 = uuid + dimension + `HudTextData`），和 title 一样是独立动作，老录制没有这条动作时照旧正常加载。存储进 `ReplayGuiStore.HUD_TEXT`，`latestAt` 取「该 tick 及之前最近一条」。
+   - 回放侧：把三个 `Gui` 字段写回，再调用原版私有 `Gui.renderOverlayMessage`；聊天则清空 `allMessages` → 写入 `new GuiMessage(addedTime = now - age, Component.literal(text))` → `refreshTrimmedMessages` → 调用原版私有 `Gui.renderChat`。所以字号、彩虹色、淡出、聊天背景框、玩家自己的聊天设置全部与原版一致，不是仿制。
+   - 时序：`render()` 内顺序改为「HUD 文本 → title → 重建 GUI」，与原版「HUD 先画、Screen 后画」一致；死亡屏分支同样。
+   - 拖动时间轴/暂停：聊天 age 会按「当前 tick - 记录 tick」补差（`hudTextRecordTick`），seek 后淡出位置仍正确；离开回放时把玩家自己的聊天原样恢复（`restoreVanillaChat`），同时把 `overlayMessageTime` 归零，避免漏进正常 HUD。
+   - 已知限制：文本用 `Component.literal` 还原，颜色/粗体等样式与 title 一样丢失（只有纯文本）；聊天只记文本，不记头像图标（`GuiMessageTag`）与「已编辑」标记。
+
+   B. DEV_PLAN 第 6 项新增要求：按钮上的文字（或图标）
+   - 旧状态：`StateCapture` 只录「能写成文本的标量字段」，`Component` 类型字段是显式跳过的（源码注释写明 ItemStack/Component/实体 REFERENCES 不录），所以按钮文字一条都没记，图标同理。
+   - 现在：每个 widget 子控件额外记两个合成键——`childN.<类名>.__label`（`AbstractWidget.getMessage().getString()`，纯文本，受 `recordText` 开关控制）与 `childN.<类名>.__sprites.<字段名>`（字段类型为 `WidgetSprites` 时，记 enabled/disabled/enabledFocused/disabledFocused 四个贴图名，`\u0001` 分隔）。
+   - 回放：`StateCapture.apply` 的 child 分支先试合成键——`__label` → `widget.setMessage(Component.literal(...))`；`__sprites.*` → 反射构造新的 `WidgetSprites` 写回字段。这样配方书箭头、翻页箭头这类纯图标按钮、以及 mod 容器里「取出/存入」文字按钮，回放时才长得跟录制时一样。
+   - 已知限制：`Checkbox` 的勾选框是写死的静态贴图、`renderWidget` 用构造时建的 `MultiLineTextWidget` 画文字，故对 `Checkbox` 调 `setMessage` 只改叙述文本、不改画面；勾选状态本身靠原有标量通道（`selected`）还原，视觉是对的。纯自绘（`renderWidget` 里自己画图/写字，不经过 message/sprites）的 mod 控件仍无法覆盖，需要它自己走标准 widget。
+
+   C. 本轮构建与部署
+   - `build` 通过（仅 3 条既有 mixin target 警告）；产物 `FlashbackInventoryPlus-1.0.0-MC1.21.jar` 223,223 字节，2026-12-11 21:10:38 覆盖到 `D:\Minecraft\.minecraft\versions\1.21-Fabric 0.20.1\mods\`。
+   - refmap 已核对：`allMessages`→`field_2061`、`refreshTrimmedMessages`→`method_44813`、`renderChat`→`method_55802(class_332,class_9779)`、`renderOverlayMessage`→`method_55800(class_332,class_9779)`、`overlayMessageTime`→`field_2041`。
+
+   D. 验收要点（需要重新录制，旧回放没有 hud_text 动作）
+   1. 站到建筑高度上限附近放方块 → 回放里应看到「建筑高度上限是319格」一行字，位置在快捷栏正上方，约 60 tick 后淡出。
+   2. 服务端/命令发一条 actionbar（`/title @s actionbar {"text":"TEST"}`）→ 回放应一模一样；带彩色（`/title ... actionbar` 的 rainbow）时颜色应流动。
+   3. 聊天：录一段有人说话的时段 → 回放里聊天框位置、行数、淡出应与录制时一致；拖时间轴来回 seek 不应出现重复行；退出回放后自己原来的聊天应回来。
+   4. 第 6 项：打开任一带文字按钮的原版界面（配方书「全部/建筑/装备…」分类、讲台翻页箭头、书与笔「署名/完成」）→ 回放里按钮文字/图标应完整；再拿一个 mod 容器（若已装）看「取出/存入」等文字按钮。
+
+====================================================================
+5.8 2026-12-11 夜 第 2 轮：人称关键帧重做 + 成书暂停 + 纸娃娃可见性 + 布局探针
+====================================================================
+
+A. 第 5 项 人称关键帧（重做，已部署）
+   1) 根因（读 latest.log 定位）：第 364/448 行
+      `Unable to determine type of keyframe for: {"perspective":3,"interpolationType":"SMOOTH"}`
+      —— Flashback 的撤销历史用**具体类适配器**序列化关键帧（不写 type 字段），读回时却走
+      `Keyframe$TypeAdapter`（必须看 type 才能重建对象）→ 抛异常 → 整个 EditorState 加载失败 →
+      场景里一条轨道都没有 → 关键帧当然"完全无效"。
+      修法：`PerspectiveKeyframe` 增加 `public final String type = "perspective";`，两条路径的
+      读写现在一致（Keyframe 父类没有同名字段，不会触发 Gson 重复字段）。
+   2) 值语义按最终定稿重写（1/2/3 与旧代码相反）：
+      1 = First person；2 = Third person back（第三人称背面）；3 = Third person front（第三人称正面）；
+      4 = Shoulder（没装 SSR 时静默降级成 3）。相机映射写在 `PerspectiveMode.apply`，不依赖枚举顺序。
+   3) 生效时机改为"逐帧直接读轨道"：新增 `keyframe/PerspectiveTrack`，每帧从
+      `EditorStateManager.getCurrent()` → `getCurrentScene(tick)` → 找 id 为 `perspective` 且 enabled 的
+      `KeyframeTrack` → `floorEntry(tick)`。
+      · 有左邻节点 → 该值统领整条时间轴（并 `PerspectiveMode.setOverride`）；
+      · 没有左邻（playhead < 第一个节点）→ 返回 null，[0, p) 段由录制到的 F5 节点接管。
+      旧的"1 秒新鲜度"判定被彻底删除：它既会晚一帧，也会在 seek 后留下脏值，而且无法区分
+      "没有节点"和"节点值为 1"。
+   4) `KeyframeChangePerspective.apply` 现在**当场** `PerspectiveMode.apply(...)`，不再只是记一个值等渲染
+      线程去读，所以播放头到达节点的同一帧就切换。
+   5) `PlayerMirror.applyPerspective` / `applySsrPerspective` 增加 override 保护：镜像每帧都会把录制的
+      F5 值写回相机类型，之前正是它把轨道刚设好的值覆盖掉。
+   6) 新建节点（`createDirect` / `createPopup`）和弹窗里改值，都会立即把预览跳到该人称。
+
+B. 第 2 项 成书预览（已部署）
+   `ScreenPauseMixin` 之前只放行 `BookEditScreen` / `AbstractSignEditScreen`（录制时不让世界暂停）。
+   成书预览屏 `BookViewScreen` 在单人游戏里同样 `isPauseScreen()==true`，于是录制时世界停摆、
+   tick 不再前进 → 文件里只有第 0 页 → 回放里翻页当然没反应。现已把 `BookViewScreen` 一起放行
+   （仍然只在 `MouseSampler.isArmed()`，即真正在录制时生效）。**旧录像需要重录才有翻页数据。**
+
+C. 第 1 项 纸娃娃不可见（已部署一半，另一半需证据）
+   latest.log 第 17750 行：`doll: ... spectator=true invisible=true skin=...zuri.png textureLoaded=false`
+   —— 回放里的 LocalPlayer 是隐身的旁观替身，而 `recordedDoll` 在找不到录制玩家时会退回到它，
+   原版渲染器看到 invisible 就什么都不画。现在绘制前临时 `setInvisible(false)`，画完在
+   `finally` 里还原（`restoreDollVisibility`），`reset()` 也会还原。
+   同时补了诊断：`doll entity=... recorded=... invisible=... texture=... textureLoaded=...`，
+   下一份日志能直接看出被画的到底是哪个实体、皮肤纹理有没有注册。
+
+D. 第 4 项 旗帜预览飘到左上（已加探针，未定论）
+   新增 `layout: screen=... recorded=WxH current=WxH scale=... leftPos=... topPos=...` 一行。
+   因为所有 2D 内容都是"按录制尺寸 init 屏幕 → 再整块 `pose().scale(scale)`"，所以只要看这三个
+   数字就能判断 3D 预览的偏移是不是缩放层造成的（截图实测偏移量约为预期位置的一半）。
+
+E. 第 3 项 受伤音效（结论：不是 FIP 过滤）
+   `SoundManagerMixin` 只监听、从不拦截；`Recorder.onSound` 只把 UI 音效写进录制，
+   `ReplayGuiController.replaySounds` 又用前缀把世界音效让给 Flashback 原生通道。
+   而 `entity.player.hurt` 是**客户端本地播放**（服务端只发包 `ClientEntityEvent`，客户端才放声），
+   Flashback 记录的是声音包，所以它天然收不到。要补就得走"本地音效"通道（hook `Level.playLocalSound`），
+   需要用户先确认缺失现象与文件无关。
+
+F. 构建 / 部署
+   `build` 通过（仅 3 条既有 mixin target 警告）；产物 227,297 字节，2026-12-11 23:53:13 覆盖到
+   `D:\Minecraft\.minecraft\versions\1.21-Fabric 0.20.1\mods\`。
+
+G. 验收要点
+   1. 打开一个有 Perspective 节点的工程 → 日志里不应再出现 `Unable to determine type of keyframe`，
+      时间轴上轨道应完整保留（此前的工程会因为加载失败而整条消失）。
+   2. 在 tick 0 之前无可视差异；把播放头拖到第一个节点处 → 视角应立即切换，且日志出现
+      `perspective keyframe: N (...)`；拖回第一个节点之前 → 出现 `released, recorded F5 nodes take over`。
+   3. 新建一个 Perspective 节点 → 预览应立刻跳到第三人称背面。
+   4. 录一段"打开成书 → 翻两页 → 关闭" → 回放里应能跟着翻页（旧录像无此数据）。
+   5. 潜行/旁观录制一次物品栏 → 纸娃娃应出现（不再是空白/纯黑方块）。
+   6. 4K 导出一段带织布机的录像 → 日志里 `layout: ... recorded=..x.. current=..x.. scale=..`
+      应能解释旗帜偏移倍数，把这一行发给开发者即可定位。
+
+H. 2026-12-12 00:1x 死亡界面死因显示为标题（已部署）
+   现象：死亡界面标题下方的死因一行显示「你死了！」，即 deathScreen.title 本身。
+   根因：latest.log 23:15:21 `mod screen class_418: ok via (class_2561, boolean)` —— 录制到的
+   DeathScreen 被「通用 mod 屏重建器」用 (Component, 布尔) 构造出来，而那唯一的 Component 参数取的
+   是捕获到的屏幕标题（GuiState.title = 你死了！），于是标题被当成死因又画了一遍。
+   修法：
+   1) ReplayScreenFactory.build 遇到 DeathScreen.class 直接拒绝重建，把这块交回专门的
+      ReplayGuiController.drawDeathScreen（它掌握录制的 DeathInfo 死因）。
+   2) drawDeathScreen 增加第二个触发条件：录制的 GUI 本身就是死亡屏（class_418）时也算，
+      不再只依赖血量 <= 0；并把与 deathScreen.title / deathScreen.title.hardcore 完全相同的消息
+      过滤掉，回落成 death.attack.generic（<玩家名>死了）。旧录像也能被这层过滤救回来。
+   验收：回放一段死亡录像 → 标题仍是「你死了！」，下面应显示真实死因，不会再重复标题。
+
+I. 附：关键帧修复的数据级验证
+   00:06 的 flashback\editor_states\57ed76af-....json 里已经出现 "keyframeType":"perspective" 轨道，
+   以及 history 中的 "keyframe":{"type":"perspective","perspective":2,...} —— 说明新的 type 字段
+   写进去了，加载不会再抛 Unable to determine type of keyframe。
+
+J. 2026-12-12 上午：纸娃娃头部抽搐 / 拖拽平均分配延迟 / 人称关键帧每帧抖动
+
+J.1 纸娃娃头部左右抽搐（EMF 环境）
+   现象：只在装了 Entity Model Features（动作优化）时出现，头部迅速左右晃。
+   根因：原版 renderEntityInInventoryFollowsMouse 会按鼠标算角度写 yBodyRot / yRot / xRot /
+         yHeadRot / yHeadRotO，画完只把这 5 个还原，从不碰 yBodyRotO / yRotO / xRotO。
+         于是这三个"上一帧锚点"一直保留录制里的朝向，而当前值每帧被改成"面向鼠标"，
+         EMF 用 partialTick 在锚点与当前值之间插值 → 每一帧都横跨两个完全不同的偏航角，
+         看起来就是头部左右抽搐。原版渲染器不读这三个字段，所以只有 EMF 才复现。
+   修法：新增 ReplayGuiController.renderDollAt(...)：自己算出与内联公式一致的
+         angleX/angleY（atan((center-mouse)/40)），把 8 个旋转字段写成一套自洽的值
+         （锚点 == 当前值，没有可插值的东西），再调原版 draw helper，最后在 finally 里
+         把 8 个字段原样还原（原版只还原 5 个，剩下 3 个会漏回世界实体上）。
+         InventoryScreenDollMixin 的 @Redirect 与兜底 paintRecordedDoll 都改走这条路径。
+   验收：装 EMF + 打开物品栏回放，头部应稳定朝向鼠标，无左右抖动。
+   备注：每帧 setInvisible(false)/restore 的开关仍保留（纸娃娃不可见那半个需求要用），
+         若抽搐仍在，下一嫌疑是这一步引起的实体数据刷新，可改为整屏期间常驻。
+
+J.2 拖拽平均分配延迟约 1 秒
+   现象：长按左键划过箱子，鼠标已经过去，物品要等约 1 秒才出现。
+   根因：DragCapture 只在 release()（松开鼠标）时发布整段 sweep，而菜单也只有那一刻才收到
+         整个手势（屏幕把 quickCraftSlots 攒着，松手才转发给 AbstractContainerMenu.clicked）。
+         所以回放里"拖动中"的每一帧记录的槽位都还是拖动前的内容，只能在松手后靠
+         animateDragSplit 事后逐帧补播 → 用户看到的就是"延迟 + 事后慢放"。
+   修法：
+     1) DragCapture.snapshot()：拖动中每 tick 给出"到目前为止划过的槽位"字符串；
+        build(type, carried, slots) 供 snapshot 与 release 共用。
+     2) Recorder 每 tick 写合成字段 screen.__dragLive（与 __dragSlots 并存，后者保留兼容）。
+     3) 回放侧 animateDragSplit 改成"按当帧 __dragLive 直接还原"：
+        已划过的前 k 格 = min(上限, 原有数量 + carried/k)，未划到的格子保持录制内容；
+        不跨帧动画、不从最终态反推，因此每个 tick 的画面都是精确的。
+   删除：DRAG_ANIMATION_TICKS / dragAnimationProgress / dragAnimationStartTick /
+         dragAnimationKey 这套事后补播状态。
+   验收：新录一段 40 个黄绿色混凝土粉末长按拖拽（划 1 格 40、2 格 20/20、3 格 13/13/13），
+         回放中应随手划即时变化，松手后与录制终态一致。旧录像没有 __dragLive，只显示终态。
+
+J.3 人称关键帧 4 / released 每帧交替刷屏
+   现象：日志里 "perspective keyframe: 4 (shoulder)" 与
+         "perspective keyframe: released, recorded F5 nodes take over" 在同一秒交替几十次。
+   根因：同一个 override 有两个写者。Flashback 的 keyframe pass 每帧调
+         customKeyframeChange → KeyframeChangePerspective.apply → setOverride(4)；
+         而 applyRecordedPerspective 每帧又用 PerspectiveTrack.valueAt 独立读一次轨道，
+         读不到（返回 null）就 clearOverride()。两者一帧一次地互相覆盖，相机随之抖动。
+   修法：改成单一权威 —— 只有 Flashback 的 keyframe pass 写 override，
+         applyRecordedPerspective 只读：override != NONE 就直接 apply；
+         PerspectiveMode 增加 lastTrackWriteMillis，超过 1 秒没被写过视为轨道已删除/禁用/工程关闭，
+         才 clearOverride 交还给录制的 F5 节点。这样既不会每帧抖动，也不会留下陈旧值。
+   遗留：PerspectiveTrack.valueAt 为何总是返回 null 仍未定位（catch 吞掉了异常）。
+         现在它已不在关键路径上，后续若再需要独立读轨道，先给它加一次性异常日志。
+
+K. 2026-12-12 下午：越肩视角按记录还原（60Hz 相机轨迹通道）
+
+K.0 结论
+   越肩视角无法靠"回放时再跑一遍 SSR"复现：SSR 的取景是"玩家姿态 + 它自己算的偏移"，
+   偏移取决于配置、碰撞、探头/瞄准状态、肩侧切换，这些都不在录像里，回放端配置也可能不同。
+   唯一可靠的办法是把"最终相机"本身记下来。
+
+K.1 录制端
+   新增 record\CameraSampler（60Hz，每 16.7ms 一次，单 tick 上限 80 个样本）：
+     - 采样点挂在 Camera.setup 的 TAIL：此时所有相机修改者（含 SSR）都已执行完，
+       拿到的一定是这一帧真正用于渲染的位姿。
+     - 每个样本 5 个 double：x, y, z, yaw, pitch（该版本 Camera 没有 roll 字段）。
+     - 只有 PerspectiveMode.shoulderActive() 为真（SSR 当前透视 == SHOULDER_SURFING）才采，
+       所以"录到一半关掉越肩视角"只是停止采样，不会把陈旧姿态写进文件。
+     - 采样随 Recording 的 armed 状态同步开关（与鼠标轨迹同规则），回放/暂停时不采。
+   新增 action\ActionCameraTrace（action id = flashbackinventoryplus:camera_trace）：
+     uuid + dimension + count(byte) + 每样本 5 个 double。
+   录制侧每 tick flush 一次（Recorder.flushCamera），与 GUI 数据无关，创造模式也记。
+
+K.2 回放端
+   store：ReplayGuiStore 增加 CAMERA 通道、putCamera / hasCameraAt / cameraAt。
+     cameraAt 在该 tick 的 60Hz 样本之间按 partial 线性插值，yaw 走最短弧（跨 ±180 不甩镜头）；
+     严格只认当前 tick —— 找不到就回落，避免越肩视角关掉后相机被冻住。
+   mixin：CameraMixin 在 Camera.setup TAIL 调 applyShoulderCamera；
+           CameraInvoker 暴露 protected 的 setRotation(yaw, pitch) / setPosition(x, y, z)，
+           这两个 setter 自己会重算旋转四元数与 forwards/up/left，不需要我们手算矩阵。
+   ReplayGuiController：
+     - shoulderCameraActive()：回放活跃 + 无 Perspective 关键帧 + 当前 tick 确实有轨迹，三条件同时成立。
+     - applyRecordedPerspective 在该状态下把人称设为 SHOULDER 并 return（不再写录制的 F5 值）。
+     - PlayerMirror.applyPerspective / applySsrPerspective 也加了同一判断，
+       防止重建界面时把相机类型改回第一人称（否则越肩视角上会叠出一只手）。
+   优先级（用户定的规则）：有任何人称关键帧接管播放头 -> 完全忽略轨迹，走原有方式；
+     第一个人称关键帧之前（[0,p) 段）没有任何关键帧接管 -> 用轨迹，这正是"回放记录"的段落。
+
+K.3 已知边界 / 待验证
+   - 记录相机是绝对世界坐标，回放必须使用同一个存档（同录像自带的世界，成立）。
+   - 返回暂停菜单等 screen != null 的瞬间不覆盖相机（isRenderingActive 的既有规则）。
+   - 若 SSR 在 Camera.setup 之后还有自己的后处理（例如在 GameRenderer 里再挪相机），
+     我们的覆盖会被它盖掉；届时日志里 shoulder camera: tick=... 会出现但画面不符，需要改注入点。
+   - 导出视频走同一条 Camera.setup 路径，因此导出帧应与预览一致，需实测。
+   - 数据量：约 60 样本/秒 x 40 字节 ≈ 2.4 KB/s，20 分钟约 2.9 MB。
+
+L. 2026-12-12 傍晚：客户端本地音效通道（受伤音效等）
+
+L.0 问题定性
+   受伤音效不是"没收进来"，而是根本没有经过网络：客户端本地玩家的受伤声走
+   LocalPlayer -> LivingEntity.playHurtSound -> LivingEntity.playSound
+   -> ClientLevel.playLocalSound，整条链只在本机执行一次，服务端不下发任何声音包。
+   Flashback 记录/回放的是数据包流，所以这类声音天然缺席。
+   早期把这类声音当成"世界声音"直接丢弃（SoundManagerMixin 只留 MASTER/relative/UI 名单），
+   于是回放里受伤、死亡、拾取、升级、/title 提示音全部静音。
+
+L.1 录制端（新通道，与 UI 点击声分开）
+   新增 mixin ClientLevelSoundMixin，注入 class_638（ClientLevel）的两个重载：
+     playLocalSound(DDD SoundEvent SoundSource FF Z)  -> class_638.method_8486(...)
+     playLocalSound(Entity SoundEvent SoundSource FF) -> class_638.method_55116(...)
+   两个都注入，因为前者不会调用后者：Entity 版自己 new EntityBoundSoundInstance 直接播。
+   新增 data\LocalSoundData：location + source 序号 + volume + pitch + x/y/z（世界坐标）。
+   新增 action\ActionLocalSound（action id = flashbackinventoryplus:local_sound），
+   与其它通道一样按回放 tick 落库：ReplayGuiStore 的 LOCAL_SOUNDS 通道。
+   注意与既有 SOUNDS（UI 点击）通道并存：那条是扁平 master 声、给按钮用；这条是
+   有位置、有类别、有衰减的世界声，不能混。
+
+L.2 回放端
+   ReplayGuiController.tickLocalSounds()：每帧从 HUD 通道调用（在"FIP 开关"判断之前，
+   所以关掉叠加层也有声音），按回放 tick 只触发一次：
+     暂停不重复、向前拖到某个 tick 会把那一 tick 的反馈重播一次。
+   播放方式：SimpleSoundInstance(ResourceLocation, source, volume, pitch,
+     createUnseededRandom(), false, 0, Attenuation.LINEAR, x, y, z, false) —— 位置声，
+   方位和距离跟当时一致。
+
+L.3 防重复
+   如果某类声音 Flashback 其实自己会放（例如伤害事件包重放），再叠一次就会变成双声。
+   所以同一个方法在回放期反过来用：本地声一经过 playLocalSound，就把 (location, nanoTime)
+   记进 ReplayGuiController；我们自己播之前查一次，80ms 内同 id 已由回放产生就跳过自己那份。
+   用时间窗而不是 tick 对齐，是因为包在该 tick 内处理，而回放时钟在 tick 结束才刷新，
+   严格对齐会差一拍。日志里 played=/alreadyPlayed= 两个计数能直接看出走了哪条路。
+
+L.4 待验证
+   - 重录一段：被僵尸打、摔落、溺水各一次，回放确认受伤声、死亡声都在。
+   - 观察日志 "replay local sounds at tick ...: played=N alreadyPlayed=M"，确认没有双声。
+   - 确认 UI 按钮声没被这条通道影响（仍是打包的 Click 片段、翻页仍是原版翻页声）。
+   - 脚步声音色：本地玩家的脚步走的是 level.playSound 而不是 playLocalSound，不在本通道内，
+     若用户报脚步缺失需要另开通道（当前未做）。
+
+M. 2026-12-12 傍晚：撤销"越肩视角关键帧"
+
+M.0 用户决定
+   越肩视角不允许由关键帧凭空渲染，只能来自回放中真实录制好的 60Hz 相机轨迹。
+   理由：SSR 的取景是"玩家姿态 + 它自己算的偏移"，偏移取决于配置、碰撞推近、肩侧、探头状态，
+   这些都不在录像里。关键帧写 4 只是让 SSR 现场再算一遍，出来的相机从未真实存在过。
+
+M.1 关键帧侧
+   PerspectiveMode：
+     - clamp 只接受 1..3；存入的 4（老工程、手改 json）静默降级为 3（第三人称正面），
+       其它非法值降为 2（第三人称背面）。
+     - effective 对"内部肩部请求"单独放行：SHOULDER 只有在真的要用轨迹时才由回放代码传入，
+       没装 SSR 时降级为 3。
+     - describe 改为按原始值分支，日志里仍能看出"shoulder (recorded trace only)"。
+   PerspectiveKeyframe：
+     - 编辑弹窗从 4 个单选改为 3 个（1 第一人称 / 2 第三人称背面 / 3 第三人称正面），
+       末尾一行提示 "Shoulder view plays back from the recording only"。
+     - 打开弹窗时若节点是 4，立刻改写成 3 并 push 更新，同时打一行日志，避免出现"没有一项被选中"。
+   KeyframeChangePerspective 与 customKeyframeChange 不需要改：构造器本来就过 clamp。
+
+M.2 回放侧
+   PlayerMirror.applySsrPerspective 新增一条拒绝：录制下来的 SSR 人称若是 SHOULDER_SURFING，
+   不再把它还原给 SSR，而是调用 PerspectiveMode.apply(THIRD_PERSON_BACK) 双层退出
+   （只设原版 CameraType 不够：SSR 会留在自己的肩部状态继续画一个凭空的取景）。
+   于是"缺轨迹的那一 tick"退回第三人称背面，而不是编一个越肩视角。
+
+M.3 优先级（现在的完整规则）
+   1) Perspective 轨道在播放头有节点 -> 该节点说了算（1/2/3），轨迹被忽略。
+   2) 没有节点 + 该 tick 有录制轨迹 -> 越肩视角，位姿来自轨迹。
+   3) 没有节点 + 该 tick 没有轨迹 -> 录制下来的 F5 状态；若那时是越肩，显示第三人称背面。
+
+M.4 兼容性代价（必须知道）
+   - 摄像头轨迹通道是这一版才加的，**旧录像没有轨迹**：以前用越肩视角录的片段，
+     现在一律按第三人称背面播放，不会再出现"假的越肩"。
+   - 已存在的工程里若有 4 号节点，打开弹窗后被改写为 3；不打开也不影响播放（播放时按 3 处理）。
+
+N. 2026-12-12 夜：无旁观玩家时相机被两条链路同时写（"两个世界"）
+
+N.0 现象与日志证据
+   现象：没有旁观任何录制玩家时，视野里叠着两个位置/大小都不同的世界在闪。
+   日志（latest.log，17:52 左右那一段）：
+     [16:52:35] [Server thread/INFO] perspective keyframe: 3 (third person front)
+     [16:52:45] [Render thread/INFO] perspective keyframe: 2 (third person back)
+   第一条是 **Server thread**。Flashback 的 keyframe 求值跑在它自己的回放服务端线程上
+   （它的 MinecraftKeyframeHandler 只提供 applyCameraPosition / applyFov / applyTimeOfDay /
+   applyCameraShake，都是把值写进渲染线程会读的状态），而我们在 apply() 里直接改
+   minecraft.options.setCameraType 并拨 SSR —— 等于从服务端线程改渲染线程每帧都在读的相机状态。
+   加上"没有旁观玩家"时相机归编辑器自由飞行相机所有，两边每帧互相覆盖，就变成
+   "同一个点对应两个位置"的薛定谔画面。
+
+N.1 修复 1：没有旁观玩家时完全不动相机
+   KeyframeChangePerspective.apply：先判 hasSpectatorPlayer；没有旁观玩家（且不在导出中）
+   就 clearOverride + 直接返回，日志只打一行 "no spectator player yet, camera left to the editor"。
+   ReplayGuiController.applyRecordedPerspective：同一个判断放在最前面。
+   理由：没有旁观玩家时 FIP 连 GUI 都重建不了（角标写的就是 "Please select a player to
+   spectate first."），此时相机理应完全属于编辑器。导出中(exporting)例外，导出没有旁观概念。
+
+N.2 修复 2：相机写入串行到客户端线程
+   PerspectiveMode.apply：如果 isSameThread() 为 false，就不直接写，而是把最新值记下并用
+   minecraft.execute 投递到客户端线程（同一时刻只排一个待办，后到的值覆盖前面的）。
+   日志会打一行 "change arrived off the client thread, queued to it"，下次日志能确认发生的次数。
+   这是根因级修复：即使播放中 keyframe 由回放服务端线程求值，也不会和 Camera.setup 抢同一个字段。
+
+N.3 附带
+   注册日志文案 "values 1-4" 改为 "values 1-3"。
+
+N.4 待验证
+   - 不旁观玩家：编辑器里前后移动相机，画面应当只有一套，不再闪。
+   - 旁观玩家后再开 FIP：keyframe 照旧生效，日志里应出现一次 queued 提示（说明真的走了串行化）。
+   - 导出：keyframe 在导出中仍然生效（导出不受 hasSpectatorPlayer 限制）。
+
+
+O. 导出视频里没有快捷栏（原版本来就画得出来，是 FIP 把它关掉了）
+
+O.0 结论先行（这一版推翻了上一版的做法）
+   上一版走的是"缺什么就生造一个"，用 player_state 自己画了一条快捷栏。方向错了：
+   原版 Gui.render 本来就会画快捷栏、血量、饥饿、经验、准星、聊天、标题、动作栏，
+   数据也一直都在（Flashback 会把重放玩家的状态同步给本地玩家，FIP OFF 的回放里
+   这些元素本来就正常显示）。真正的问题只有一个：FIP 打开时把整个 HUD pass 取消了。
+   所以正确做法是"把被停用的原版渲染还回去"，不是"再实现一遍"。
+
+O.1 原因链（日志 + 字节码双重确认）
+   1) 导出会自动打开 GUI 回放：config.exportGuiReplay=true，日志有
+      "GUI replay auto-enabled for video export"（本次 17:05:56 开，17:06:02 关）。
+   2) GuiMixin 在 Gui.render 的 HEAD 上一律 ci.cancel()，原版 HUD 整段不执行。
+   3) 于是导出帧既没有原版快捷栏，也没有别的东西补上。
+   4) 顺带用 javap 确认了 1.21.1 的真实顺序（GameRenderer.render）：
+        Gui.render(graphics, deltaTracker)      <- HUD（内部只有 layeredDraw.render）
+        RenderSystem.clear(GL_DEPTH_BUFFER_BIT) <- HUD 之后清深度
+        if (minecraft.screen != null) screen.renderWithTooltip(...)  <- 界面盖在 HUD 上
+      也就是说：原版 HUD 一直都会画，界面只是盖在它上面；被"停用"的从来只有 FIP 这一层。
+
+O.2 修复（本轮）
+   GuiMixin 改成"只在需要替换的帧上取消"：
+   - 没有录制界面、也没有死亡界面：不取消，原版自己画完整个 HUD。回放与导出因此自动
+     拥有和正常游玩一模一样的快捷栏、血量、饥饿、经验条、准星、聊天、标题、动作栏。
+   - 有重建的容器等界面：取消 HUD，由 FIP 画那一个界面（原版界面本来也会盖住 HUD）。
+   - 死亡界面：同上。
+   ReplayGuiController 相应改成"只推数据、不画"：
+   - renderRecordedHudText 现在只把录制的聊天列表、动作栏文字写进 Gui 的字段，
+     不再调用 renderChat / renderOverlayMessage；由原版的那两层自己画（淡出、行距、底色都是原版）。
+   - renderRecordedTitle 只写 title / subtitle / fadeIn / stay / fadeOut / time，
+     不再调用 renderTitle；由原版标题层自己画。
+   - 删掉上一版的 renderRecordedHotbar 以及 config.replayHotbar。
+   - 深度缓冲清空改为 clearDepthForScreen()，只在我们真正要画替换界面的帧调用（原来无条件清，
+     等于替原版改了一件本来没坏的事）。
+   - 角标改为在 GuiMixin 取消分支里统一画一次，避免和 drawRecordedGui 里重复。
+
+O.3 日志里顺带确认的两件事（更早一轮的修复）
+   - "perspective keyframe: no spectator player yet, camera left to the editor"
+   - "perspective: change arrived off the client thread, queued to it"
+   说明"无旁观玩家不动相机"和"相机写入串行化"都真的生效了。
+
+O.4 待验证
+   - 回放中 FIP ON、没有界面：底部快捷栏/血量/饥饿/经验/准星应与 FIP OFF 时完全一致（截图对照）。
+   - 导出视频：无界面片段应出现原版 HUD；有界面的片段界面盖住 HUD，与正常游玩一致。
+   - 聊天、/title 主副标题、动作栏（"建筑高度上限是 319 格"）在 FIP ON 时仍按原版位置与淡出显示。
+   - 死亡界面仍然只有死亡界面，没有 HUD 露在下面。
+
+
+P. 动作栏 / 主标题 / 副标题在 FIP ON 时不显示（"数据还在，只是没画"）
+
+P.1 现象
+   上一版把这三个改成"只推字段、让原版 HUD 图层自己画"之后，三者全部消失；
+   快捷栏、血量、经验这些却正常回来了。
+
+P.2 查到的字节码事实（1.21.1，javap -v 反查 BootstrapMethods）
+   Gui 构造函数把 HUD 拆成两组 LayeredDraw，再挂到 layers 上：
+     组 A（cameraOverlays, crosshair, hotbarAndDecorations, experienceLevel, effects, method_55808）
+     组 B（demoOverlay, method_55807, scoreboardSidebar, overlayMessage, title, chat, tabList, subtitleOverlay）
+   两组的开关都是同一个 BooleanSupplier：Gui.method_55796 / method_55797 -> !minecraft.options.hideGui。
+   Gui.render 本体只有三步：enableDepthTest -> layers.render -> disableDepthTest。
+   由此可确定：
+     - 原版 HUD 从来不会被"界面"关掉，界面（Screen）是 GameRenderer 在 HUD 之后、
+       清完深度再 renderWithTooltip 画上去的，只是"盖住"；
+     - 上一版把取消去掉以后，快捷栏能回来是必然的（组 A 跑起来了）；
+     - 但动作栏与标题（组 B）没出来，说明问题不在"组被跳过"（两组开关完全相同），
+       而是在我们推字段的时机/原版那一层的求值上。渲染管线里没有可再怀疑的地方，
+       所以不再赌"让它的图层画"，改成由我们调用原版自己的渲染方法。
+
+P.3 修复
+   - 新增 ReplayGuiController.drawRecordedText(graphics, deltaTracker)：
+       推 overlayMessageString / overlayMessageTime / animateOverlayMessageColor，
+       调原版 renderOverlayMessage；
+       推 title / subtitle / fadeIn / stay / fadeOut / titleTime，
+       调原版 renderTitle；
+       两者画完立刻把字段清空（overlayMessageTime=0、overlayMessage=空、title=null、titleTime=0），
+       保证同一帧里原版那一层不会再把同样的字画第二遍。
+   - 画的位置分两种，和原版层级一致：
+       有重建界面：在 Gui.render 头部、界面之前画（界面盖住标题，对应截图 107 的修复）；
+       没有界面：在 Gui.render 尾部画（GuiMixin 的 TAIL 钩子），压在快捷栏层之上，位置不变。
+       死亡界面：不画（原版死亡界面本来就盖住 HUD）。
+   - 聊天仍交给原版那一层：列表每帧重建后原版 renderChat 自己画，不重复调用。
+   - 新增诊断日志（只在值变化时打一行，不会刷屏）：
+       "[FlashbackInventory+] action bar: '...' remaining=N"
+       "[FlashbackInventory+] title: '...' / '...' remaining=N fade=a/b/c"
+       "[FlashbackInventory+] title: none at tick N"
+       "[FlashbackInventory+] hideGui=true/false"
+     下次日志能直接回答两个问题：数据到底有没有被录进来、options.hideGui 是不是被谁改了。
+
+P.4 待验证
+   - FIP ON、无界面：动作栏（"建筑高度上限是 319 格"这类）与 /title 主副标题应正常出现，
+     位置、淡出、缩放与原版一致，且不会出现"加粗/重影"（重影=画了两遍）。
+   - 打开任意容器界面：标题应被界面盖住，不出现在界面之上。
+   - 聊天：FIP ON 时聊天记录应正常显示（仍走原版那一层）。
+   - 日志里应能看到 action bar / title 的推送记录；若只有 "title: none"，说明是录制侧没写进来。
+
+P.5 验收（2026-12-12 晚）
+   用户答复："动作栏与标题通过"。上一轮的自造快捷栏已被彻底移除，改由原版 HUD 自己画；
+   动作栏、主标题、副标题改由 drawRecordedText 调用原版 renderOverlayMessage / renderTitle，
+   推字段后同一帧清空，无重影。至此 O/P 两节全部关闭。
+   留给以后的问题：日志里的 hideGui 事件与 title/action bar 推送记录可以留着当回归探针，
+   不影响正常使用，debugLog 关闭时也不会刷屏。
+
+
+Q. 1.21.1 / Fabric 线验收汇总（2026-12-12 夜，全部关闭）
+
+Q.1 本轮关闭的三项
+   - 越肩视角关键帧删除：验收通过。人称为关键帧时代只有 1/2/3（第三人称背面、正面），
+     4 作为内部值只由录制轨迹使用；UI 三个单选，遗留的 4 自动改写为 3。
+   - 光影（Iris）：验收通过。第一人称手部在光影下的可见性、界面绘制都正常，
+     日志可见 "iris hand: drawing the recorded hand of ... (shaderPackInUse=true)"。
+   - 旗帜预览飘到左上：用户判定为偶发现象，不作为缺陷，关闭（原任务 #53 撤销）。
+
+Q.2 已验收功能清单（全部通过）
+   录制/回放：GUI 状态机重建真 Screen；槽位、光标、文本、输入、附近容器、村民交易、姿态、按键；
+             死亡界面（死因来自 DeathInfo，不显示标题）；书与笔、告示牌、讲台预览；
+             箱子类容器的悬浮标签与 3D 物品；按钮音效（自定义 Click 加原版翻页声）；
+             拖拽平均分配的逐 tick 还原；聊天、动作栏、主标题副标题（原版渲染方法）；
+             原版 HUD（快捷栏、血量、饥饿、经验、准星）交还原版自己画；
+             人称关键帧 1/2/3；越肩视角按 60Hz 录制轨迹还原（关键帧入口已撤）；
+             受伤等客户端本地音效通道；导出自动开启 GUI 回放且角标不入镜；
+             Iris 光影兼容；无旁观玩家时不动相机；相机写入串行化到客户端线程。
+
+Q.3 明确划入"以后再做"
+   1) 模组容器（第三方非 minecraft: 标签）兼容：任何冲突主动崩溃的策略、现场打开真 Screen、
+      记录容器内容物/进度条/输入框/按钮及其文字或图标。用户已记在人工备忘，暂不验收。
+   2) 越肩轨迹停用规则：是否改成"轨道上存在任意节点即整段停用"（现为逐帧判断播放头）。
+   3) 光影素材：1.21.1 只能跑 r5.5.1 线，ComplementaryReimagined_r5.10.1 建管线必失败。
+   4) 跨版本：目标 [1.21, 26.4]，16 个版本有 Flashback，只有 3 代 API；
+      建议顺序 1.21.1(已完成) -> 1.21.4/1.21.5 -> 1.21.11 -> 26.4 -> 26.3/26.2/26.1 -> 1.21.6~1.21.10。
+   5) 4K 导出的 GUI 缩放一致性：遇到具体样本再定位（本次判定为偶发）。
+
+Q.4 现状
+   None of the acceptance items are open on 1.21.1: the build in mods
+   (245,870 bytes / 19:00:51) is the accepted one.
+
+
+R. 回放里的界面从"手动画"升级为"真的算打开过"（2026-12-13）
+
+R.1 问题
+   JEI 在没有写任何兼容代码的情况下直接可用，证明"重建真 Screen"这条路是对的。
+   但接下来撞上的是一类更麻烦的东西：很多模组的界面在打开时会做动效，
+   而这些动效不靠像素绘制，靠生命周期——在 added() 里起动画、在 tick() 里推进、
+   或者在 render 里先判断 Minecraft.getInstance().screen == this 才肯画。
+   我们过去只是每帧 new 一个 Screen 然后手动调 render，等于给了一张会动的照片，
+   生命周期一次都没走过，所以要么定格在第一帧，要么干脆什么都不画。
+
+R.2 做法（replay/RealScreenHost.java）
+   enter(minecraft, screen, replayTick)
+     1) 换了新 screen 就认作"重新打开"：调用一次 added()（异常吞掉并记日志）。
+     2) 每个回放 tick 调一次 tick()，让按 tick 推进的动画真的往前走。
+     3) 渲染这一帧期间把 minecraft.screen 指向重建的 screen，渲染结束立刻还原。
+        注意只在这一帧的 render 调用内生效：帧是我们在画，不走 GameRenderer 的界面管线，
+        所以原版不会因为我们"塞了个界面"而做任何额外动作；
+        但模组自己读字段、或用 Minecraft.getScreen() 判断"我是不是当前界面"，现在能通过。
+   exit(minecraft)
+     还原 minecraft.screen。如果 render 内部有代码调了 setScreen 去开子界面，
+     只记一条日志（screen switch requested），不把子界面放出去——
+     否则下一帧原版会替我们画一个没有录制光标、没有录制缩放、槽位还错的界面。
+   close()
+     录制里界面关闭时调用，直接丢弃对象；不调 removed()/onClose()：
+     告示牌等界面的 onClose 会往服务端发包，回放里没有服务端。
+
+R.3 开关
+   config/flashbackinventoryplus.json 新增 "realOpenScreens": true。
+   关掉即回到纯手动绘制（等价于本次改动之前的行为），不需要重新编译。
+
+R.4 版本号
+   mod_version 改为 1.0.0-MC1.21-1.21.1，产物文件名同步变化；
+   两个实例（1.21 / 1.21.1）已各放一份 248,011 字节 / 17:46:21。
+
+R.5 待验证
+   1) 带开场动画的模组界面（背包、AE2 终端这类）在回放里是否平滑推开而不是瞬间出现。
+   2) 界面里的悬停、滚动、点击是否还正常（tick 现在会跑，个别界面可能因此多走一帧状态）。
+   3) 若日志出现 "screen switch requested during replay: <类名>"，说明那个模组在渲染里换界面，
+      下一代要把子界面做成栈（父界面压住、子界面在上面），现在的策略是压住不放。
+
+R.6 第二轮（同一晚）：只在一帧里挂 screen 不够，改成真正常驻
+   现象：换了第一版之后，只有原版暂停菜单有动画，其他一个都没有。
+   原因：暂停菜单是原版用 setScreen 真开过的界面；而模组的开场动效几乎都不在 render 里推进，
+   而是挂在客户端 tick 回调上、或者 Screen.tick 里、或者干脆先判断"现在有没有界面打开"。
+   第一版只在 render 那一瞬间把 minecraft.screen 指过去，两帧之间又是 null，
+   于是 tick 回调看到的永远是"没有界面"，动画自然一步都不走。
+   改法：记录里有界面打开时，minecraft.screen 常驻指向重建界面，直到录制里关闭它才还原。
+
+   配套两件事：
+   1) 常驻之后原版会自己再画一遍这个界面（GameRenderer 在 HUD 之后渲染 screen），
+      未缩放、跟着真鼠标。新增 mixin/ScreenRenderMixin，对"我们自己装上去的那个界面"
+      在 Screen.renderWithTooltip 的 HEAD 取消，整帧只剩我们画的那一份。
+   2) Screen.tick 交给原版：Minecraft.tick 里本来就有一段私有 lambda 会 tick 当前界面
+      （javap 已确认 method_1572）。只有当别人把字段换掉时，我们才自己补一次 tick。
+   3) isRenderingActive / isForwardingInput 原来要求 minecraft.screen == null，
+      常驻之后会把自己判成"有界面打开"从而整段失效，改为 RealScreenHost.foreignScreenOpen：
+      自己装的那个不算。玩家按 ESC 打开真暂停菜单仍然立刻交还操作权。
+
+   仍然不做：不调用 Minecraft.setScreen 本体（会 releaseMouse、会按 isPauseScreen 暂停单人世界），
+   不调用 removed()/onClose()（发包）。所以"只在 setScreen 里起动画"的模组依旧不会动，
+   这类需要在日志里出现 screen replaced / 首帧不动时才考虑补。
+
+R.7 第三轮：走 Minecraft.setScreen 本体（因为"字段常驻"对 hooked 在 setScreen 上的模组是隐形的）
+   用户反馈：常驻之后依然没有动画，但顺带明确了 EaseGUI 只是探针——"用来验证界面是否真的被打开"。
+   由此得到结论：判定标准不是"minecraft.screen 字段里有没有那个对象"，而是"客户端有没有走过打开界面这条路"。
+   常驻字段满足前者，满足不了后者：钩在 setScreen 上的模组一次也收不到回调，所以一个动效都不起。
+
+   改动：
+   1) 打开改用 Minecraft.setScreen(screen)。原版这条路会顺手做这几件事，全部接受：
+      removed() 旧界面（这里是 null）、added()、BufferUploader.reset()、releaseMouse()、
+      KeyMapping.releaseAll()、init(window 的 GUI 尺寸)、noRender=false、updateTitle()。
+      init 用的是窗口尺寸而不是录制尺寸，所以我们的控制器在同一帧再按录制尺寸 init 一次，之后尺寸一致就不再动。
+   2) 关闭仍然只做字段还原，绝不调用 setScreen(null)：那份字节码里，传 null 且 level 为空会造一个
+      TitleScreen，玩家已死会造一个 DeathScreen —— 回放里的旁观者很可能正死在录制世界里。
+      同理 clientLevelTeardownInProgress 时传 null 会直接抛异常。
+   3) ScreenPauseMixin 补一条：不是录制中才回答"别暂停"，我们自己的界面任何时候都回答 false。
+      setScreen 会打开真正的暂停界面语义，单人世界里原版会因此把世界时钟停住，回放会直接卡死。
+   4) 重入保护：某些界面在 init/added 里又开一个子界面，嵌套 setScreen 会被吞掉并记一次日志。
+   产物 249,287 字节 / 18:35:20，两实例同名同尺寸。
+
+   留给下一轮的观察点：如果界面出现了但动效仍然不动，说明模组钩的不是 setScreen，而是更晚的
+   "首帧渲染"或者自己的事件总线；日志里 screen opened / closed / replaced 三条可以确认生命周期有没有走到。
+
+R.8 第四轮：真正的病根找到了 —— 是我们自己把动效的注入点取消了
+   上一轮之后日志证明生命周期已经走通：screen opened 15 次，类名分别是 class_476 物品栏、
+   class_4895 工作台、class_3802 熔炉、class_494 切石机、class_3934 锻造台、class_433 织布机等，全部是原版容器。
+   也就是说 setScreen 这条路确实走通了，但动效依然一个都没有。
+
+   于是不解包猜，直接解 easegui-fabric-1.0.0+1.21.1.jar 看它钩哪儿：
+   - easegui.mixins.json → client 列表里有 gui.ScreenMixin 和 MinecraftMixin；
+   - refmap 里 ScreenMixin 的注入点写着 renderWithTooltip = class_437.method_47413(GuiGraphics,int,int,float)；
+   - MinecraftMixin 只有一个 easegui$onScreenTransition，转手交给 ScreenStateTracker。
+   再看 class_437 的字节码：renderWithTooltip 是 final，内容就是 render(...) 加 deferredTooltipRendering。
+
+   结论：屏幕动效是在 renderWithTooltip 上做文章，而我们从 R.6 起加了个 ScreenRenderMixin，
+   专门在 renderWithTooltip 的 HEAD 上 cancel——正好把这唯一的钩子砍掉了。
+   更糟的是 HEAD cancel 对"会 push 矩阵的注入"是破坏性的：它 push 了，我们取消，pop 永远不执行。
+
+   改法：
+   1) 删掉 ScreenRenderMixin，绝不再碰 renderWithTooltip。
+   2) 新增 GameRendererScreenMixin，对 GameRenderer.render(DeltaTracker,boolean) 里那一处
+      Screen.renderWithTooltip 调用做 @Redirect（javap 确认偏移 741，外面还包着 "Rendering screen" 的崩溃报告）。
+      我们自己的界面直接吞掉这一次，别的一切照常转发。
+   3) 我们自己的绘制改为调用 screen.renderWithTooltip(...) 而不是 screen.render(...)。
+      这是原版入口，注入点就在这条路上，动效因此会在我们这套带录制缩放和录制光标的渲染里生效。
+   产物 250,310 字节 / 18:47:24，两实例同名同尺寸。
+
+   教训（写进流程）：抑制原版重复绘制时，只能掐"调用方"，不能掐"被调用方的方法本身"；
+   一旦被调用方是模组常用的注入点，掐它等于把所有兼容性一起掐死。
+
+R.9 第五轮：先取证，不再猜（探针版，253,205 字节 / 18:58:50）
+   已确证的事实（都来自日志与字节码，不是推测）：
+   1) setScreen 这条路确实走通了：screen opened 共 15 次，类名为 class_476 物品栏、class_4895 工作台、
+      class_3802 熔炉、class_494 切石机、class_3934 锻造台、class_433 织布机等。
+   2) EaseGUI 的包装器确实执行了：崩溃栈里能看到
+      class_437.wrapMethod$zbl000$easegui$wrapScreenRender ← 我们的 redirect ← GameRenderer.method_3192，
+      说明它把我们这次 renderWithTooltip 包住了，不是"没钩到"。
+   3) EaseGUI 的动画门槛只有三处（反编译得）：
+      - ScreenMixin.wrapScreenRender：只有 instanceof ContainerScreenExtension 才走 ContainerAnimator；
+      - ScreenStateTracker.shouldSkipContainerAnimation()：上一个界面被渲染过且是容器时为 true；
+      - AnimationSystem.begin：profile 为空/禁用，或 elapsed(=now-screenOpenTime) >= duration(=250ms) 直接 NO_OP。
+   4) 顺带发现一个独立 bug：我们的 IrisHandRendererMixin 在 Iris 1.21.1 上注入失败，
+      目标 isHandTranslucent 的参数已经从 InteractionHand 变成 ItemStack，日志里每次首帧都报一次
+      InvalidInjectionException，目前这个补丁是"没生效"状态。
+
+   于是本轮不再改行为，只加探针：每秒打一行 animation probe，把上面每个门槛的实时值写进日志
+   （elapsedMs / openTime / skipContainer / resizeFrame / disabled / active / profile）。
+   下一轮按日志里第一个为"关"的字段动手，不再盲改。
+
+R.10 探针结果：门槛全开，所以"重新录一段就好了"
+   19:04 日志（新录制的回放）里 animation probe 每行都是同一套值：
+     elapsedMs=0 → 1015 → 2021 → 3037 …（打开的那一刻从 0 开始走，250ms 后动画正常结束）
+     openTime=131227（每次打开都被重置）  skipContainer=false  resizeFrame=false
+     disabled=false  profile=duration=250 enabled=true  sameAsField=true  owned=true
+   screen opened 行也都带着 previous=<null>。
+   也就是说：三处门槛（ContainerScreenExtension、skipContainerAnimation、elapsed>=duration）全部通过，
+   动效当然会跑。旧回放那次失败不是代码路径问题，而是它当时的"打开序列"不干净 —— previous 不是 null，
+   于是 skipContainerAnimation 被判成 true，容器动画被它自己按"容器→容器"跳过。
+
+R.10.1 补上不依赖运气的部分（253,547 字节 / 19:06:36）
+   缺陷：我们以前关闭界面只做字段还原，不派发 transition。任何监听 setScreen 的模组都会以为那个容器
+   还开着，下一次打开就变成"容器→容器"，动画被跳过。这次两次测试一好一坏，区别就在这里。
+   改法两条：
+   1) close() 现在也走一次真正的 setScreen(null)，让"关闭"这半程对所有人可见。
+   2) 从界面 A 直接切到界面 B 时，先 close() 再 install()，让录制里真实发生的"先关后开"重现。
+   安全阀：只有 level 存在且旁观玩家没死的条件下才调 setScreen(null)——那份字节码里，玩家已死会造
+   DeathScreen、level 为空会造 TitleScreen，两个都不能出现在回放里。条件不满足就退回原来的纯字段清除，
+   并记一条 close without transition。调用之后若字段仍被替换成别的界面，强制清空并记
+   close substituted <类名>, cleared。
+   副作用（预期）：关闭界面那一下会 mouseHandler.grabMouse()、KeyMapping.releaseAll()、声音恢复，
+   这些在真实游戏里本来就该发生。

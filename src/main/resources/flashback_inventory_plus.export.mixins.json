@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.flashbackinventoryplus.mixin.export",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "StartExportWindowMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -18,7 +18,7 @@ public final class InputCapture {
 
     /**
      * Labels for keys GLFW has no printable name for, i.e. exactly the keys that used to fall through
-     * to {@code InputConstants.getDisplayName()} and come out localised ("左Shift", "左Ctrl").
+     * to {@code InputConstants.getDisplayName()} and come out localised (e.g. a localised "Left Shift").
      * Deliberately ASCII so the overlay reads the same on every client language.
      */
     private static final Map<Integer, String> FIXED_LABELS = Map.ofEntries(

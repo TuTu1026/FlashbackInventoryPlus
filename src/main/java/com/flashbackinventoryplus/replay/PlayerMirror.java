@@ -88,10 +88,27 @@ public final class PlayerMirror {
         }
     }
 
-    /** Restores the viewer's own camera type after the recorded frame has been drawn. */
+    /**
+     * Applies a camera type, unless the {@code Perspective} keyframe track owns the camera right now:
+     * the mirror runs inside every rebuilt screen, and without this guard it would put the recorded
+     * F5 value back a few lines after the track had set its own.
+     */
     private static void applyPerspective(int ordinal) {
         try {
             net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+            if (com.flashbackinventoryplus.keyframe.PerspectiveMode.hasOverride()) {
+                com.flashbackinventoryplus.keyframe.PerspectiveMode.apply(
+                        minecraft, com.flashbackinventoryplus.keyframe.PerspectiveMode.override());
+                return;
+            }
+            if (com.flashbackinventoryplus.replay.ReplayGuiController.shoulderCameraActive()) {
+                // A recorded shoulder camera owns the view on this tick: the pose comes from the
+                // 60 Hz trace, so the recorded F5 value must not put the camera type back (that would
+                // re-enable the first-person hand on top of a shoulder view).
+                com.flashbackinventoryplus.keyframe.PerspectiveMode.apply(
+                        minecraft, com.flashbackinventoryplus.keyframe.PerspectiveMode.SHOULDER);
+                return;
+            }
             net.minecraft.client.CameraType[] types = net.minecraft.client.CameraType.values();
             if (ordinal >= 0 && ordinal < types.length) {
                 minecraft.options.setCameraType(types[ordinal]);
@@ -101,9 +118,18 @@ public final class PlayerMirror {
         }
     }
 
-    /** Restores Shoulder Surfing Reloaded's own perspective enum via reflection (-1 = SSR absent). */
+    /**
+     * Restores Shoulder Surfing Reloaded's own perspective enum via reflection (-1 = SSR absent).
+     *
+     * <p>One value is refused: the shoulder view itself. A keyframe can no longer ask for it and the
+     * mirror must not put it back from the recorded F5 ordinal either, because SSR would then build
+     * its own framing from today's settings instead of the recorded camera. The shoulder camera is
+     * only ever shown where the recording carries a 60 Hz trace for the tick; a shoulder recording on
+     * a tick without one falls back to third person back rather than to an invented view.</p>
+     */
     private static void applySsrPerspective(int ssrOrdinal) {
-        if (ssrOrdinal < 0) {
+        if (ssrOrdinal < 0 || com.flashbackinventoryplus.keyframe.PerspectiveMode.hasOverride()
+                || com.flashbackinventoryplus.replay.ReplayGuiController.shoulderCameraActive()) {
             return;
         }
         try {
@@ -113,6 +139,14 @@ public final class PlayerMirror {
                 return;
             }
             Object perspective = values[ssrOrdinal];
+            if (perspective instanceof Enum<?> named && "SHOULDER_SURFING".equals(named.name())) {
+                // Leave the shoulder view on every layer: setting the vanilla camera type alone would
+                // keep Shoulder Surfing in its own shoulder state and still draw an invented framing.
+                com.flashbackinventoryplus.keyframe.PerspectiveMode.apply(
+                        net.minecraft.client.Minecraft.getInstance(),
+                        com.flashbackinventoryplus.keyframe.PerspectiveMode.THIRD_PERSON_BACK);
+                return;
+            }
             Class<?> ssrClass = Class.forName("com.github.exopandora.shouldersurfing.api.client.IShoulderSurfing");
             Object instance = ssrClass.getMethod("getInstance").invoke(null);
             ssrClass.getMethod("changePerspective", perspectiveClass).invoke(instance, perspective);

@@ -76,6 +76,12 @@ public final class ReplayGuiController {
      */
     private static GuiState paintingState;
 
+    /** The entity the doll borrowed (it had to be un-hidden); restored after the frame is drawn. */
+    private static net.minecraft.world.entity.LivingEntity dollUnhidden;
+
+    /** Set while the recorded screen is being drawn, so the per-frame code can log a layout probe. */
+    private static String layoutProbeKey = "";
+
     private ReplayGuiController() {
     }
 
@@ -86,13 +92,29 @@ public final class ReplayGuiController {
         replayTickNow = live ? FlashbackBridge.replayTick() : 0;
         boolean exportingNow = live && FlashbackBridge.isExporting();
         exporting = exportingNow;
+        // Vanilla gates its whole HUD pass (hotbar, action bar, title...) on options.hideGui. That flag
+        // is the first thing to check when a HUD element disappears, so its value is logged whenever it
+        // changes instead of guessing from the screen.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.options != null) {
+            boolean hideGui = minecraft.options.hideGui;
+            if (lastHideGui == null || lastHideGui != hideGui) {
+                lastHideGui = hideGui;
+                FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] hideGui={}", hideGui);
+            }
+        }
         if (!live) {
             observeExport(false);
+            restoreVanillaChat();
+            clearVanillaHudText();
             clearVanillaTitle();
             return;
         }
         observeExport(exportingNow);
     }
+
+    /** Last logged value of {@code options.hideGui}, so a change is reported once. */
+    private static Boolean lastHideGui;
 
     /**
      * Keeps FIP on for the duration of a video export.
@@ -117,7 +139,7 @@ public final class ReplayGuiController {
             return;
         }
         exportSeen = true;
-        if (!enabled) {
+        if (!enabled && PlusConfig.get().exportGuiReplay) {
             enabled = true;
             autoEnabledByUs = true;
             FlashbackInventoryPlus.LOGGER.info(
@@ -146,7 +168,9 @@ public final class ReplayGuiController {
         // Any real Minecraft screen gets full control back, unconditionally - the pause menu above
         // all. Without this the player can end up locked into a full-screen replay with no visible
         // cursor and no way to reach the "back to game" button after the window lost focus.
-        return Minecraft.getInstance().screen == null;
+        // The rebuilt screen we installed ourselves does not count as "a screen open": it is the
+        // content being replayed.
+        return !RealScreenHost.foreignScreenOpen(Minecraft.getInstance());
     }
 
     /**
@@ -156,7 +180,7 @@ public final class ReplayGuiController {
      */
     public static boolean isForwardingInput() {
         return enabled && PlusConfig.get().replayGuiEnabled && replayLive
-                && Minecraft.getInstance().screen == null;
+                && !RealScreenHost.foreignScreenOpen(Minecraft.getInstance());
     }
 
     /**
@@ -170,12 +194,19 @@ public final class ReplayGuiController {
     }
 
     /**
-     * Draws the reconstructed screen. While {@code FIP: ON} this is the whole HUD pass: the caller
-     * cancels {@code Gui.render} whatever happens here, so a failed rebuild shows a dimmed screen
-     * instead of leaking the vanilla HUD (the misplaced hotbar and hearts) into the replay.
+     * Runs at the head of {@code Gui.render}.
+     *
+     * <p>Returns {@code true} only for the frames this mod really replaces - a rebuilt screen or the
+     * death screen - and the caller then cancels vanilla's HUD pass. For every other frame it returns
+     * {@code false} and vanilla draws its own hotbar, hearts, hunger, experience bar and crosshair.
+     * The action bar and the title are drawn by {@link #drawRecordedText} instead: at the tail of the
+     * pass here, and before the screen when a screen covers the frame.
      */
     public static boolean render(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
+        // Client-local sounds (hurt, death, pickup...) are driven by the replay clock and must play
+        // whether or not a rebuilt GUI is on screen, so this runs before the "is FIP on" gate below.
+        tickLocalSounds();
         // Export frames may run without the normal client-tick event, so refresh the export flag and
         // the replay clock here as well; without it the exported video would freeze on one GUI frame.
         if (replayLive) {
@@ -193,6 +224,9 @@ public final class ReplayGuiController {
             }
         }
         if (!isRenderingActive()) {
+            RealScreenHost.close();
+            restoreVanillaChat();
+            clearVanillaHudText();
             clearVanillaTitle();
             return false;
         }
@@ -204,11 +238,65 @@ public final class ReplayGuiController {
         // not just inside rebuilt screens.
         applyRecordedPerspective(minecraft);
 
-        // Vanilla clears the depth buffer right after the HUD pass and only then renders screens.
-        // We render the screen *inside* the HUD pass, so without this the depth buffer still holds
-        // the level's depth: the item icons and the player model (both drawn in 3D, at z > 0 by the
-        // vanilla code) get depth-rejected and vanish behind the backdrop - the "missing paper doll"
-        // and the cursor hiding under the item stacks. Clearing here reproduces vanilla's baseline.
+        int screenW = minecraft.getWindow().getGuiScaledWidth();
+        int screenH = minecraft.getWindow().getGuiScaledHeight();
+
+        // Chat only: vanilla's own chat layer renders the rebuilt list in its normal place. The action
+        // bar and the title cannot be left to that layer (pushing the fields and letting vanilla's
+        // layer draw them produced nothing), so they are drawn by drawRecordedText below - still with
+        // vanilla's own renderers, just at a point this mod controls.
+        pushRecordedChat(minecraft, cameraPlayer(minecraft));
+
+        float partialTick = deltaTracker.getGameTimeDeltaPartialTick(false);
+        // A crash here takes the whole game down mid-replay (the 21:08 NPE did exactly that), so the
+        // death path is fenced off like every other render path.
+        try {
+            if (drawDeathScreen(graphics, partialTick, screenW, screenH)) {
+                // A death screen covers everything in vanilla, HUD text included.
+                return true;
+            }
+        } catch (Throwable t) {
+            logOnce("death screen: " + t, t);
+        }
+
+        // A rebuilt screen covers the HUD, so the title belongs *under* it (screenshot 107): draw the
+        // text first, then the screen on top.
+        if (recordedScreenWanted(minecraft)) {
+            drawRecordedText(graphics, deltaTracker);
+            if (drawRecordedGui(graphics, partialTick, screenW, screenH)) {
+                return true;
+            }
+        }
+        // Nothing to replace: hand the frame back to vanilla, so the replay and the exported video show
+        // vanilla's own hotbar, hearts, hunger, experience bar and crosshair. The action bar and title
+        // for these frames are drawn from the tail of Gui.render (see drawRecordedText).
+        return false;
+    }
+
+    /** True when the recording has a screen open at this tick, i.e. a rebuilt screen is coming. */
+    private static boolean recordedScreenWanted(Minecraft minecraft) {
+        if (minecraft.level == null) {
+            return false;
+        }
+        Player camera = cameraPlayer(minecraft);
+        if (camera == null) {
+            return false;
+        }
+        GuiState state = ReplayGuiStore.guiAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+        return state != null && state.open;
+    }
+
+    /**
+     * Vanilla clears the depth buffer right after the HUD pass and only then renders screens; the
+     * rebuilt screens are drawn *inside* the HUD pass, so without this the buffer still holds the
+     * level's depth and the 3D contents of a screen (item icons, the paper doll) get depth-rejected
+     * behind the backdrop.
+     *
+     * <p>Called only on the frames that actually draw a replacement screen. The pass that vanilla
+     * renders by itself is left untouched - clearing under it would be changing something that was
+     * never broken.
+     */
+    private static void clearDepthForScreen() {
         try {
             com.mojang.blaze3d.systems.RenderSystem.clear(
                     org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
@@ -216,31 +304,6 @@ public final class ReplayGuiController {
         } catch (Throwable ignored) {
             // headless / no GL context - nothing to fix here
         }
-
-        int screenW = minecraft.getWindow().getGuiScaledWidth();
-        int screenH = minecraft.getWindow().getGuiScaledHeight();
-
-        float partialTick = deltaTracker.getGameTimeDeltaPartialTick(false);
-        // A crash here takes the whole game down mid-replay (the 21:08 NPE did exactly that), so the
-        // death path is fenced off like every other render path.
-        try {
-            if (drawDeathScreen(graphics, partialTick, screenW, screenH)) {
-                renderRecordedTitle(graphics, deltaTracker);
-                return true;
-            }
-        } catch (Throwable t) {
-            logOnce("death screen: " + t, t);
-        }
-
-        boolean drawn = drawRecordedGui(graphics, partialTick, screenW, screenH);
-        renderRecordedTitle(graphics, deltaTracker);
-        if (!drawn) {
-            // Nothing to show (no GUI open at this tick, or the rebuild failed): say so instead of
-            // letting the frame look like a broken replay. The world stays as it is - no dimming, the
-            // player only sees the recorded scene plus the corner chip.
-            renderStatusBadge(graphics);
-        }
-        return true;
     }
 
     /** The rebuilt screen itself plus the recorded pointer; {@code false} when nothing was drawn. */
@@ -262,6 +325,7 @@ public final class ReplayGuiController {
                 menu = null;
                 screenKey = "";
             }
+            RealScreenHost.close();
             return false;
         }
 
@@ -305,6 +369,8 @@ public final class ReplayGuiController {
                 // frame, not only when the screen was first built (furnace flame, brewing progress,
                 // crafter lock mask...).
                 ReplayScreenFactory.applyData(menu, state);
+                // A recorded drag-split sweep is replayed slot by slot; see animateDragSplit.
+                animateDragSplit(menu, state);
                 // Stonecutter synthetic recipe results arrive in a later frame than the screen
                 // opens; re-apply them every frame so the middle column fills once the recorded
                 // input produced recipes.
@@ -334,9 +400,17 @@ public final class ReplayGuiController {
             // Dim the scene behind the recorded GUI only when the original was a container screen.
             // Vanilla doesn't dim for chat / sign / book / options screens - those bring their own
             // translucent backdrop - so dimming them here made the whole world go black.
+            clearDepthForScreen();
             if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen) {
                 graphics.fill(0, 0, screenW, screenH, 0xB3000000);
             }
+            logLayoutProbe(screen, state, recordedW, recordedH, currentW, currentH, scale);
+            // Hand the screen a real lifecycle for the duration of this frame: added() once, tick()
+            // once per replay tick, and minecraft.screen pointed at it while it renders. Without this
+            // a mod screen only ever shows its frozen first frame - open animations and anything that
+            // guards on "am I the current screen" never run.
+            RealScreenHost.enter(minecraft, screen, tick);
+            com.flashbackinventoryplus.debug.AnimationProbe.tick(minecraft, screen);
             graphics.pose().pushPose();
             try {
                 if (scale != 1.0d) {
@@ -348,7 +422,9 @@ public final class ReplayGuiController {
                 // bury the tooltip text underneath the model.
                 paintingState = state;
                 try {
-                    screen.render(graphics, mouseX, mouseY, partialTick);
+                    // The vanilla entry point, not render(): animation mods inject here, so this is
+                    // the only call that makes their opening transform actually run.
+                    screen.renderWithTooltip(graphics, mouseX, mouseY, partialTick);
                 } finally {
                     paintingState = null;
                 }
@@ -356,9 +432,11 @@ public final class ReplayGuiController {
                 // sit above the carried stack and the tooltips, never underneath them.
                 CursorRenderer.draw(graphics, mouseX, mouseY);
             } finally {
+                restoreDollVisibility();
                 graphics.pose().popPose();
             }
-            renderStatusBadge(graphics);
+            // The corner chip is drawn by GuiMixin after this method returns: a cancelled HUD pass
+            // never reaches its TAIL hook, so drawing it here as well would print it twice.
             return true;
         } catch (Throwable t) {
             logOnce("render: " + t, t);
@@ -457,51 +535,166 @@ public final class ReplayGuiController {
         com.flashbackinventoryplus.data.DeathInfo death = ReplayGuiStore.deathAt(
                 camera.getUUID(), minecraft.level.dimension(), replayTickNow);
         PlayerState state = ReplayGuiStore.playerStateAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+        GuiState gui = ReplayGuiStore.guiAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+        // Two independent witnesses that a death screen was up: the recorded GUI itself (the exact
+        // screen class, tick by tick) and the recorded health. The GUI is the stronger one - it also
+        // tells us when the player already respawned - so it can carry the screen on its own.
+        boolean recordedDeathScreen = gui != null && gui.open && isDeathScreenClass(gui.screenClass);
+        boolean healthDead = state != null && state.health() <= 0.0f;
+        if (!recordedDeathScreen && !healthDead) {
+            return false;
+        }
         String message;
         boolean hardcore = false;
         if (death != null) {
-            // The screen closes exactly as the original did: once the recorded player respawned
-            // (health back above zero) vanilla closed it - and that holds for hardcore too, where
-            // the replay still shows the hardcore wording ("游戏结束！" / "旁观世界") while it lasts.
-            if (state != null && state.health() > 0.0f) {
-                return false;
-            }
             message = death.message();
             hardcore = death.hardcore();
         } else {
-            // Older recordings carry no death record; fall back to the recorded health so the screen
-            // still appears, with a generic cause line.
-            if (state == null || state.health() > 0.0f) {
-                return false;
-            }
-            message = camera.getName().getString() + " 死了";
+            // Older recordings carry no death record: the generic line at least names the player.
+            message = net.minecraft.network.chat.Component
+                    .translatable("death.attack.generic", camera.getDisplayName()).getString();
         }
-        GuiState gui = ReplayGuiStore.guiAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+        // Never print the screen's own title as the cause. An earlier build rebuilt the recorded
+        // DeathScreen generically and handed it the captured screen *title* ("You died!") as the
+        // constructor argument, which put that line straight under the title; old files can still
+        // carry it, so it is filtered here as well.
+        if (message == null || message.isEmpty()
+                || message.equals(net.minecraft.network.chat.Component.translatable("deathScreen.title").getString())
+                || message.equals(net.minecraft.network.chat.Component
+                        .translatable("deathScreen.title.hardcore").getString())) {
+            message = net.minecraft.network.chat.Component
+                    .translatable("death.attack.generic", camera.getDisplayName()).getString();
+        }
         int[] mouse = recordedMouse(camera, replayTickNow, partialTick, gui);
         ReplayDeathScreen screen = ReplayDeathScreen.get(
                 Component.literal(message == null || message.isEmpty() ? "?" : message), hardcore, screenW, screenH);
+        clearDepthForScreen();
         graphics.pose().pushPose();
         try {
             screen.renderWithCursor(graphics, mouse == null ? -1 : mouse[0], mouse == null ? -1 : mouse[1], partialTick);
         } finally {
             graphics.pose().popPose();
         }
-        renderStatusBadge(graphics);
         return true;
     }
 
-    /** Applies the recorded camera type for plain world view (no rebuilt GUI in the way). */
+    /**
+     * Decides who owns the camera this frame: the {@code Perspective} track when it has a node at or
+     * before the playhead, the recorded F5 nodes otherwise.
+     *
+     * <p>The track is read from Flashback's editor state every frame instead of trusting "a keyframe
+     * change was applied recently". That removes the one second of staleness the old design had, and
+     * makes seeking exact: at tick 0 with the first node at p &gt; 0 the track answers "nothing", so
+     * [0, p) plays back with the recorded nodes, exactly as asked.</p>
+     */
     private static void applyRecordedPerspective(Minecraft minecraft) {
         if (minecraft.player == null || minecraft.level == null) {
             return;
+        }
+        // Before a recorded player is spectated the camera is the editor's own free flight camera, and
+        // the rebuilt-GUI takeover cannot run either (the badge says "select a player to spectate").
+        // Touching the camera here would fight the editor's own per-frame camera and make the view
+        // alternate between two positions.
+        if (!exporting && !hasSpectatorPlayer(minecraft)) {
+            return;
+        }
+        // Single owner: Flashback's own keyframe pass decides whether a Perspective node covers the
+        // playhead, because only that pass knows the timeline's real time base. Reading the track a
+        // second time from here disagreed with it once per frame and made the camera flip between
+        // shoulder and the recorded F5 value sixty times a second.
+        int fromTrack = com.flashbackinventoryplus.keyframe.PerspectiveMode.override();
+        if (fromTrack != com.flashbackinventoryplus.keyframe.PerspectiveMode.NONE) {
+            if (!com.flashbackinventoryplus.keyframe.PerspectiveMode.trackWriteStale()) {
+                com.flashbackinventoryplus.keyframe.PerspectiveMode.apply(minecraft, fromTrack);
+                return;
+            }
+            // The track is gone (deleted, disabled, project closed): hand the camera back.
+            com.flashbackinventoryplus.keyframe.PerspectiveMode.clearOverride();
         }
         Player camera = cameraPlayer(minecraft);
         if (camera == null) {
             return;
         }
+        // No keyframe owns the camera, but the recording carries a shoulder camera trace for this
+        // tick: show it in the shoulder perspective and let the camera hook put the exact recorded
+        // pose back. The trace already contains the finished camera, so no offset is applied twice.
+        if (shoulderCameraActive()) {
+            com.flashbackinventoryplus.keyframe.PerspectiveMode.apply(
+                    minecraft, com.flashbackinventoryplus.keyframe.PerspectiveMode.SHOULDER);
+            return;
+        }
         PlayerState state = ReplayGuiStore.playerStateAt(
                 camera.getUUID(), minecraft.level.dimension(), replayTickNow);
         PlayerMirror.applyPerspectiveOnly(minecraft.player, state);
+    }
+
+    /**
+     * True when the recorded shoulder camera trace owns the view on this tick: replay is live, no
+     * Perspective keyframe governs the playhead, and the recording really has samples for this tick.
+     *
+     * <p>Cheap enough for the per-frame callers (the camera hook and the player mirror), and it is the
+     * single answer both use, so they can never disagree about who owns the camera.</p>
+     */
+    public static boolean shoulderCameraActive() {
+        try {
+            if (!isRenderingActive()) {
+                return false;
+            }
+            if (com.flashbackinventoryplus.keyframe.PerspectiveMode.hasOverride()) {
+                return false;
+            }
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.level == null || minecraft.player == null) {
+                return false;
+            }
+            Player target = cameraPlayer(minecraft);
+            return target != null && ReplayGuiStore.hasCameraAt(
+                    target.getUUID(), minecraft.level.dimension(), replayTickNow);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Puts the recorded shoulder camera pose back, called from {@code Camera.setup} before the view
+     * matrix is built.
+     *
+     * <p>A Perspective keyframe always wins: if one owns the playhead, the recorded trace is ignored
+     * entirely and the camera goes through the existing keyframe path. Seeking to a tick the
+     * recording has no trace for (the shoulder view was off while recording) also falls back, so a
+     * trace can never freeze onto a first-person section.</p>
+     */
+    public static void applyShoulderCamera(net.minecraft.client.Camera camera, float partialTick) {
+        if (camera == null || !shoulderCameraActive()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        Player target = cameraPlayer(minecraft);
+        if (target == null) {
+            return;
+        }
+        double[] pose = new double[com.flashbackinventoryplus.record.CameraSampler.FIELDS];
+        if (!ReplayGuiStore.cameraAt(target.getUUID(), minecraft.level.dimension(),
+                replayTickNow, partialTick, pose)) {
+            return;
+        }
+        try {
+            com.flashbackinventoryplus.mixin.CameraInvoker invoker =
+                    (com.flashbackinventoryplus.mixin.CameraInvoker) camera;
+            invoker.flashbackinventoryplus$setRotation((float) pose[3], (float) pose[4]);
+            invoker.flashbackinventoryplus$setPosition(pose[0], pose[1], pose[2]);
+            if (PlusConfig.get().debugLog && replayTickNow % 40 == 0) {
+                FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] shoulder camera: tick={} pose=({}, {}, {}) yaw={} pitch={}",
+                        replayTickNow, String.format(java.util.Locale.ROOT, "%.2f", pose[0]),
+                        String.format(java.util.Locale.ROOT, "%.2f", pose[1]),
+                        String.format(java.util.Locale.ROOT, "%.2f", pose[2]),
+                        String.format(java.util.Locale.ROOT, "%.1f", pose[3]),
+                        String.format(java.util.Locale.ROOT, "%.1f", pose[4]));
+            }
+        } catch (Throwable t) {
+            logOnce("shoulder camera: " + t, t);
+        }
     }
 
     /** Plays the UI sounds recorded on this exact tick (button clicks...), once each. */
@@ -560,6 +753,129 @@ public final class ReplayGuiController {
                 // a sound the replay client cannot resolve must not break rendering
             }
         }
+    }
+
+    /**
+     * Plays the client-local sounds the recording carries for this tick: hurt, death, pickup,
+     * level-up, the title chime. They are the family that never travels as a packet, so a replay that
+     * restores the packet stream perfectly still has no damage feedback without this channel.
+     *
+     * <p>Called once per frame from the HUD pass (independent of whether a GUI is open) and driven by
+     * the replay tick, so each tick's sounds fire exactly once - paused playback does not repeat them,
+     * and seeking back to a tick replays that tick's feedback again.</p>
+     */
+    private static int lastLocalSoundTick = Integer.MIN_VALUE;
+    /**
+     * When the replay itself last produced a given local sound. Matching by time rather than by tick
+     * on purpose: the packet that drives a replayed damage event is handled during the tick, while the
+     * replay clock is only refreshed at its end, so an exact tick match would miss by one.
+     */
+    private static final java.util.Map<String, Long> VANILLA_LOCAL_AT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long LOCAL_SOUND_DEDUPE_NANOS = 80_000_000L;
+
+    /**
+     * Called from the local-sound mixin while a replay runs: the replay produced this sound by itself
+     * (a damage event or similar replayed from the packet stream). The recorded copy for the same
+     * sound is then skipped, so the fix never doubles a sound that already works.
+     */
+    public static void noteReplayedLocalSound(String location) {
+        if (location == null) {
+            return;
+        }
+        try {
+            if (VANILLA_LOCAL_AT.size() > 256) {
+                VANILLA_LOCAL_AT.clear();
+            }
+            VANILLA_LOCAL_AT.put(location, System.nanoTime());
+        } catch (Throwable ignored) {
+            // a bookkeeping failure must never break the replay
+        }
+    }
+
+    /** True once if the replay played this very sound a moment ago, so ours would only double it. */
+    private static boolean replayAlreadyPlayed(String location) {
+        Long at = VANILLA_LOCAL_AT.get(location);
+        if (at == null) {
+            return false;
+        }
+        if (System.nanoTime() - at > LOCAL_SOUND_DEDUPE_NANOS) {
+            return false;
+        }
+        VANILLA_LOCAL_AT.remove(location);
+        return true;
+    }
+
+    public static void tickLocalSounds() {
+        if (!replayLive) {
+            return;
+        }
+        try {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.level == null || minecraft.player == null) {
+                return;
+            }
+            int tick = replayTickNow;
+            if (tick == lastLocalSoundTick) {
+                return;
+            }
+            lastLocalSoundTick = tick;
+            Player target = cameraPlayer(minecraft);
+            if (target == null) {
+                return;
+            }
+            java.util.List<com.flashbackinventoryplus.data.LocalSoundData> sounds =
+                    ReplayGuiStore.localSoundsAt(target.getUUID(), minecraft.level.dimension(), tick);
+            int played = 0;
+            int skipped = 0;
+            for (com.flashbackinventoryplus.data.LocalSoundData data : sounds) {
+                try {
+                    if (data.location() == null || data.location().isEmpty()) {
+                        continue;
+                    }
+                    if (replayAlreadyPlayed(data.location())) {
+                        skipped++;
+                        continue;
+                    }
+                    net.minecraft.resources.ResourceLocation id =
+                            net.minecraft.resources.ResourceLocation.tryParse(data.location());
+                    if (id == null) {
+                        continue;
+                    }
+                    net.minecraft.client.resources.sounds.SimpleSoundInstance instance =
+                            new net.minecraft.client.resources.sounds.SimpleSoundInstance(
+                                    id,
+                                    soundSource(data.source()),
+                                    data.volume(),
+                                    data.pitch(),
+                                    net.minecraft.client.resources.sounds.SoundInstance.createUnseededRandom(),
+                                    false,
+                                    0,
+                                    net.minecraft.client.resources.sounds.SoundInstance.Attenuation.LINEAR,
+                                    data.x(), data.y(), data.z(),
+                                    false);
+                    minecraft.getSoundManager().play(instance);
+                    played++;
+                } catch (Throwable ignored) {
+                    // one unresolvable sound must not stop the rest of the tick
+                }
+            }
+            if (played + skipped > 0) {
+                FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] replay local sounds at tick {}: played={} alreadyPlayed={}",
+                        tick, played, skipped);
+            }
+        } catch (Throwable t) {
+            logOnce("local sounds: " + t, t);
+        }
+    }
+
+    /** Ordinal-safe category lookup: an unknown ordinal falls back to the player category. */
+    private static net.minecraft.sounds.SoundSource soundSource(int ordinal) {
+        net.minecraft.sounds.SoundSource[] values = net.minecraft.sounds.SoundSource.values();
+        if (ordinal < 0 || ordinal >= values.length) {
+            return net.minecraft.sounds.SoundSource.PLAYERS;
+        }
+        return values[ordinal];
     }
 
     /**
@@ -676,49 +992,222 @@ public final class ReplayGuiController {
     }
 
     /**
-     * Replays the {@code /title} overlay.
+     * Replays everything vanilla draws <em>above the hotbar</em> except {@code /title}: the action-bar
+     * line and the recent-chat stack.
      *
-     * <p>Flashback has no title channel of its own (its jar contains no title action at all), so the
-     * big text and the subtitle would simply be missing from every replay and every exported video.
-     * We recorded the {@code Gui} fields and now write them back, then call vanilla's own
-     * {@code renderTitle} - the same alpha ramp, the same 4x / 2x scaling, the same backdrop -
-     * instead of imitating it.</p>
+     * <p>Both are pushed back into the live {@code Gui} fields and then drawn by vanilla's own
+     * {@code renderOverlayMessage} / {@code renderChat}, so the scale, the rainbow animation, the chat
+     * box, the per-line fade and the player's own chat settings all behave exactly as they did while
+     * recording. Flashback has no channel for either, so without this an exported video silently loses
+     * every "Build height limit is 319"-style hint and all chat.</p>
      */
-    private static void renderRecordedTitle(GuiGraphics graphics, DeltaTracker deltaTracker) {
+    private static void pushRecordedChat(Minecraft minecraft, Player camera) {
+        if (camera == null || minecraft.gui == null) {
+            return;
+        }
+        com.flashbackinventoryplus.data.HudTextData data = recordedHudText(camera);
+        com.flashbackinventoryplus.mixin.GuiTitleAccessor access =
+                (com.flashbackinventoryplus.mixin.GuiTitleAccessor) (Object) minecraft.gui;
+
+        // Recent chat. The chat stack is rebuilt from the record every frame instead of appended:
+        // seeking back and forth would otherwise pile up duplicates, and a tick with no chat has to
+        // end up empty. The player's own messages are saved once so leaving the replay restores them.
+        try {
+            com.flashbackinventoryplus.mixin.ChatComponentAccessor chat =
+                    (com.flashbackinventoryplus.mixin.ChatComponentAccessor) minecraft.gui.getChat();
+            java.util.List<net.minecraft.client.GuiMessage> all = chat.flashbackinventoryplus$allMessages();
+            if (!chatOverridden) {
+                chatOverridden = true;
+                savedChat = new java.util.ArrayList<>(all);
+            }
+            int recordTick = ReplayGuiStore.hudTextRecordTick(
+                    camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+            // Chat ages are stored relative to the record's own tick; carry them forward to the tick
+            // being drawn so a pause or a seek keeps the correct fade.
+            int drift = Math.max(0, replayTickNow - recordTick);
+            int now = access.flashbackinventoryplus$getTickCount();
+            all.clear();
+            for (com.flashbackinventoryplus.data.HudTextData.ChatLine line : data.chat()) {
+                int age = line.age() + drift;
+                if (age > CHAT_LIFETIME) {
+                    continue;
+                }
+                all.add(new net.minecraft.client.GuiMessage(Math.max(0, now - age),
+                        Component.literal(line.text()), null, null));
+            }
+            chat.flashbackinventoryplus$refreshTrimmedMessages();
+            // Vanilla's own chat layer draws this list later in the same HUD pass. Nothing is drawn
+            // here on purpose: the fade, the background and the line spacing must be vanilla's.
+        } catch (Throwable t) {
+            logOnce("hud chat: " + t, t);
+        }
+    }
+
+    /** The recorded HUD text of this tick, never null. */
+    private static com.flashbackinventoryplus.data.HudTextData recordedHudText(Player camera) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
-            clearVanillaTitle();
+            return com.flashbackinventoryplus.data.HudTextData.EMPTY;
+        }
+        com.flashbackinventoryplus.data.HudTextData data = ReplayGuiStore.hudTextAt(
+                camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+        return data == null ? com.flashbackinventoryplus.data.HudTextData.EMPTY : data;
+    }
+
+    /**
+     * Draws the recorded action bar and title with vanilla's own renderers.
+     *
+     * <p>They are pushed into {@code Gui}'s fields and drawn through {@code renderOverlayMessage} /
+     * {@code renderTitle} - vanilla's own alpha ramp, scale and backdrop. The fields are then cleared
+     * again in the same frame, so vanilla's own HUD layers cannot draw the same text a second time:
+     * one push, one draw, no imitation.
+     *
+     * <p>Called from the tail of {@code Gui.render} when the vanilla HUD is in charge, and before the
+     * rebuilt screen when that covers the frame (a screen belongs on top of the title in vanilla too).
+     */
+    public static void drawRecordedText(GuiGraphics graphics, DeltaTracker deltaTracker) {
+        if (!isRenderingActive()) {
+            // Outside the takeover the HUD belongs to the game: never inject recorded text into it.
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.gui == null || minecraft.level == null) {
             return;
         }
         Player camera = cameraPlayer(minecraft);
         if (camera == null) {
-            clearVanillaTitle();
             return;
         }
-        com.flashbackinventoryplus.data.TitleData data =
-                ReplayGuiStore.titleAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
-        if (data == null || !data.visible()) {
-            clearVanillaTitle();
-            return;
-        }
+        com.flashbackinventoryplus.mixin.GuiTitleAccessor access =
+                (com.flashbackinventoryplus.mixin.GuiTitleAccessor) (Object) minecraft.gui;
+        boolean overlay = false;
+        boolean title = false;
         try {
-            com.flashbackinventoryplus.mixin.GuiTitleAccessor access =
-                    (com.flashbackinventoryplus.mixin.GuiTitleAccessor) (Object) minecraft.gui;
-            access.flashbackinventoryplus$setTitle(Component.literal(data.title()));
-            access.flashbackinventoryplus$setSubtitle(
-                    data.subtitle().isEmpty() ? null : Component.literal(data.subtitle()));
-            access.flashbackinventoryplus$setTitleFadeInTime(data.fadeIn());
-            access.flashbackinventoryplus$setTitleStayTime(data.stay());
-            access.flashbackinventoryplus$setTitleFadeOutTime(data.fadeOut());
-            // Vanilla counts the display clock down from fadeIn + stay + fadeOut; the recording stored
-            // the remaining ticks, so any seek position reproduces the original fade exactly.
-            access.flashbackinventoryplus$setTitleTime(data.remaining());
-            titlePushed = true;
-            access.flashbackinventoryplus$renderTitle(graphics, deltaTracker);
+            com.flashbackinventoryplus.data.HudTextData text = recordedHudText(camera);
+            if (text.overlayVisible()) {
+                access.flashbackinventoryplus$setOverlayMessage(Component.literal(text.overlay()));
+                access.flashbackinventoryplus$setOverlayMessageTime(text.overlayRemaining());
+                access.flashbackinventoryplus$setAnimateOverlayColor(text.overlayAnimate());
+                hudTextPushed = true;
+                overlay = true;
+                logOverlay(text.overlay(), text.overlayRemaining());
+            }
+            com.flashbackinventoryplus.data.TitleData titleData =
+                    ReplayGuiStore.titleAt(camera.getUUID(), minecraft.level.dimension(), replayTickNow);
+            if (titleData != null && titleData.visible()) {
+                access.flashbackinventoryplus$setTitle(Component.literal(titleData.title()));
+                access.flashbackinventoryplus$setSubtitle(
+                        titleData.subtitle().isEmpty() ? null : Component.literal(titleData.subtitle()));
+                access.flashbackinventoryplus$setTitleFadeInTime(titleData.fadeIn());
+                access.flashbackinventoryplus$setTitleStayTime(titleData.stay());
+                access.flashbackinventoryplus$setTitleFadeOutTime(titleData.fadeOut());
+                // Vanilla counts the display clock down from fadeIn + stay + fadeOut; the recording
+                // stored the remaining ticks, so any seek position reproduces the original fade.
+                access.flashbackinventoryplus$setTitleTime(titleData.remaining());
+                titlePushed = true;
+                title = true;
+                logTitle(titleData);
+            } else {
+                logNoTitle();
+            }
+            if (overlay) {
+                access.flashbackinventoryplus$renderOverlayMessage(graphics, deltaTracker);
+            }
+            if (title) {
+                access.flashbackinventoryplus$renderTitle(graphics, deltaTracker);
+            }
         } catch (Throwable t) {
-            logOnce("title: " + t, t);
+            logOnce("hud text: " + t, t);
+        } finally {
+            // Hidden again immediately: the push above is for this single draw only.
+            clearVanillaHudText();
+            clearVanillaTitle();
         }
     }
+
+    /** Last action-bar line logged, so a repeating line does not flood the log. */
+    private static String lastOverlayLogged;
+    /** Last title line logged. */
+    private static String lastTitleLogged;
+
+    private static void logOverlay(String text, int remaining) {
+        String key = text + "|" + remaining;
+        if (key.equals(lastOverlayLogged)) {
+            return;
+        }
+        lastOverlayLogged = key;
+        FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] action bar: '{}' remaining={}",
+                text, remaining);
+    }
+
+    private static void logTitle(com.flashbackinventoryplus.data.TitleData data) {
+        String key = data.title() + "|" + data.subtitle() + "|" + data.remaining();
+        if (key.equals(lastTitleLogged)) {
+            return;
+        }
+        lastTitleLogged = key;
+        FlashbackInventoryPlus.LOGGER.info(
+                "[FlashbackInventory+] title: '{}' / '{}' remaining={} fade={}/{}/{}",
+                data.title(), data.subtitle(), data.remaining(),
+                data.fadeIn(), data.stay(), data.fadeOut());
+    }
+
+    private static void logNoTitle() {
+        if (lastTitleLogged == null) {
+            return;
+        }
+        lastTitleLogged = null;
+        FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] title: none at tick {}", replayTickNow);
+    }
+
+    /** Drops the injected action-bar line so it cannot leak into the next frame or into normal play. */
+    private static void clearVanillaHudText() {
+        if (!hudTextPushed) {
+            return;
+        }
+        hudTextPushed = false;
+        try {
+            com.flashbackinventoryplus.mixin.GuiTitleAccessor access =
+                    (com.flashbackinventoryplus.mixin.GuiTitleAccessor) (Object) Minecraft.getInstance().gui;
+            access.flashbackinventoryplus$setOverlayMessageTime(0);
+            access.flashbackinventoryplus$setOverlayMessage(Component.empty());
+        } catch (Throwable ignored) {
+            // no Gui yet (teardown); nothing to clean
+        }
+    }
+
+    /** True while an action-bar line of our own sits in {@code Gui}'s fields. */
+    private static boolean hudTextPushed;
+
+    /** True while the chat list holds recorded lines instead of the player's own. */
+    private static boolean chatOverridden;
+
+    /** The player's real chat, kept aside so leaving the replay gets it back. */
+    private static java.util.List<net.minecraft.client.GuiMessage> savedChat;
+
+    /** Puts the player's own chat back after a replay replaced it with recorded lines. */
+    private static void restoreVanillaChat() {
+        if (!chatOverridden) {
+            return;
+        }
+        chatOverridden = false;
+        try {
+            com.flashbackinventoryplus.mixin.ChatComponentAccessor chat =
+                    (com.flashbackinventoryplus.mixin.ChatComponentAccessor) Minecraft.getInstance().gui.getChat();
+            java.util.List<net.minecraft.client.GuiMessage> all = chat.flashbackinventoryplus$allMessages();
+            all.clear();
+            if (savedChat != null) {
+                all.addAll(savedChat);
+            }
+            savedChat = null;
+            chat.flashbackinventoryplus$refreshTrimmedMessages();
+        } catch (Throwable ignored) {
+            // no Gui/chat left (teardown); nothing to restore
+        }
+    }
+
+    /** Chat lines older than this are already fully faded in vanilla and are skipped. */
+    private static final int CHAT_LIFETIME = 200;
 
     /** Removes the recorded title from vanilla's fields, so it cannot leak into the normal HUD. */
     private static void clearVanillaTitle() {
@@ -735,6 +1224,156 @@ public final class ReplayGuiController {
         } catch (Throwable ignored) {
             // no Gui yet (teardown); nothing to clean
         }
+    }
+
+    /** Parsed form of the sweep string currently being drawn. */
+    private static int[] dragAnimationSlots = new int[0];
+    private static int dragAnimationType = -1;
+    private static int dragAnimationCarried;
+
+    /** Copy of the last live sweep, so the frames after the button came up do not blank out. */
+    private static int[] dragHoldSlots = new int[0];
+    private static int dragHoldType = -1;
+    private static int dragHoldCarried;
+    private static int dragHoldTick = Integer.MIN_VALUE;
+
+    /**
+     * How long the last live sweep is kept after the button came up. The menu only receives the whole
+     * gesture on release and the server answers a tick or two later, so without this the touched slots
+     * would flash back to their pre-drag contents for those ticks.
+     */
+    private static final int DRAG_HOLD_TICKS = 4;
+
+    /** Last sweep string logged, so the diagnostic prints once per distinct sweep instead of per frame. */
+    private static String lastDragLive;
+
+    /**
+     * Draws the recorded drag-split sweep for this exact tick.
+     *
+     * <p>The recording carries {@code screen.__dragLive} = {@code type:carried:slot,slot,...} with the
+     * slots the cursor had already swept over <em>at that tick</em>, while the button was still down.
+     * Vanilla's own gesture is invisible to per-tick slot sampling: the screen holds the touched slots
+     * in {@code quickCraftSlots} and forwards the whole gesture to the menu on release, so every
+     * sampled frame of the drag still shows the pre-drag contents.</p>
+     *
+     * <p>That is why the state for "the cursor has reached k slots" is rebuilt here instead of being
+     * replayed: the first k touched slots show the share vanilla would put there
+     * ({@code carried / k}), everything the cursor has not reached yet keeps the recorded contents.
+     * Nothing is animated over several frames and nothing is derived from the finished sweep, so each
+     * frame is exact for its tick and the sweep is as immediate as it was in the original session.</p>
+     */
+    private static void animateDragSplit(net.minecraft.world.inventory.AbstractContainerMenu menu,
+                                         GuiState state) {
+        com.flashbackinventoryplus.data.FieldEntry entry = state.field("screen.__dragLive");
+        String live = entry == null ? null : entry.value();
+        boolean fromLive = live != null && !live.isEmpty();
+        if (fromLive) {
+            if (!live.equals(lastDragLive)) {
+                lastDragLive = live;
+                logOnce("drag sweep in replay: " + live, null);
+            }
+            parseDragSweep(live);
+            dragHoldSlots = dragAnimationSlots.clone();
+            dragHoldType = dragAnimationType;
+            dragHoldCarried = dragAnimationCarried;
+            dragHoldTick = replayTickNow;
+        } else if (dragHoldSlots.length > 0
+                && replayTickNow - dragHoldTick >= 0
+                && replayTickNow - dragHoldTick <= DRAG_HOLD_TICKS) {
+            // The gesture is over but the recorded slots may still be a server round trip behind:
+            // keep showing the finished sweep until the recording catches up.
+            dragAnimationSlots = dragHoldSlots;
+            dragAnimationType = dragHoldType;
+            dragAnimationCarried = dragHoldCarried;
+        } else {
+            dragHoldSlots = new int[0];
+            dragAnimationSlots = new int[0];
+            return;
+        }
+        int slotCount = dragAnimationSlots.length;
+        if (slotCount <= 0) {
+            return;
+        }
+        int per = dragPlaceCount(dragAnimationType, dragAnimationCarried, slotCount);
+        net.minecraft.world.item.ItemStack carried = menu.getCarried();
+        if (carried.isEmpty()) {
+            carried = state.carried;
+        }
+        for (int i = 0; i < slotCount; i++) {
+            int index = dragAnimationSlots[i];
+            if (index < 0 || index >= menu.slots.size()) {
+                continue;
+            }
+            net.minecraft.world.inventory.Slot slot = menu.slots.get(index);
+            net.minecraft.world.item.ItemStack stack = slot.getItem();
+            int base = stack.isEmpty() ? 0 : stack.getCount();
+            if (!fromLive && base >= per) {
+                // The recording already carries the final split for this slot; adding again would
+                // double it. Only the still-short slots need the held sweep.
+                continue;
+            }
+            if (stack.isEmpty() && carried.isEmpty()) {
+                continue;
+            }
+            net.minecraft.world.item.ItemStack template = stack.isEmpty() ? carried : stack;
+            int max = Math.min(template.getMaxStackSize(), slot.getMaxStackSize());
+            int target = Math.min(max, base + per);
+            if (target <= base) {
+                continue;
+            }
+            slot.set(template.copyWithCount(target));
+        }
+    }
+
+    /**
+     * How much a single touched slot gains, following vanilla's
+     * {@code AbstractContainerMenu.getQuickCraftPlaceCount}: 0 = even split, 1 = one item each,
+     * 2 = fill up to the stack limit. Unknown types fall back to one item, the most common gesture.
+     */
+    private static int dragPlaceCount(int type, int carried, int slotCount) {
+        int count = switch (type) {
+            case 1 -> 1;
+            case 2 -> Math.max(1, carried);
+            case 0 -> Math.max(1, carried / Math.max(1, slotCount));
+            default -> 1;
+        };
+        return Math.max(1, count);
+    }
+
+    /** Parses {@code type:carried:slot,slot,...}; older recordings without the prefix still load. */
+    private static void parseDragSweep(String value) {
+        String slotPart = value;
+        dragAnimationType = -1;
+        dragAnimationCarried = 0;
+        int firstColon = value.indexOf(':');
+        int secondColon = firstColon < 0 ? -1 : value.indexOf(':', firstColon + 1);
+        if (firstColon > 0 && secondColon > firstColon) {
+            try {
+                dragAnimationType = Integer.parseInt(value.substring(0, firstColon).trim());
+                dragAnimationCarried = Integer.parseInt(value.substring(firstColon + 1, secondColon).trim());
+                slotPart = value.substring(secondColon + 1);
+            } catch (NumberFormatException ignored) {
+                dragAnimationType = -1;
+                dragAnimationCarried = 0;
+                slotPart = value;
+            }
+        }
+        dragAnimationSlots = parseDragSlots(slotPart);
+    }
+
+    /** Comma separated slot indices; malformed entries are skipped instead of aborting the sweep. */
+    private static int[] parseDragSlots(String value) {
+        String[] parts = value.split(",");
+        int[] parsed = new int[parts.length];
+        int count = 0;
+        for (String part : parts) {
+            try {
+                parsed[count++] = Integer.parseInt(part.trim());
+            } catch (NumberFormatException ignored) {
+                // malformed entry: skip it, the rest of the sweep still animates
+            }
+        }
+        return java.util.Arrays.copyOf(parsed, count);
     }
 
     private static void ensureScreen(GuiState state, LocalPlayer viewer, Minecraft minecraft) {
@@ -790,88 +1429,261 @@ public final class ReplayGuiController {
             net.minecraft.resources.ResourceLocation texture = skin.texture();
             boolean present = Minecraft.getInstance().getTextureManager().getTexture(texture, null) != null;
             FlashbackInventoryPlus.LOGGER.info(
-                    "[FlashbackInventory+] doll: entity={} spectator={} invisible={} skin={} textureLoaded={}"
+                    "[FlashbackInventory+] doll: viewer={} spectator={} invisible={} skin={} textureLoaded={}"
                             + " mouse=({}, {})",
                     viewer.getClass().getSimpleName(), viewer.isSpectator(), viewer.isInvisible(),
                     texture, present, state.mouseX, state.mouseY);
+            // The entity the doll is actually drawn with is the recorded player, not the viewer; a
+            // black or missing model is decided by *that* entity, so name it too.
+            net.minecraft.world.entity.LivingEntity doll = dollEntity();
+            if (doll != null) {
+                String skinName = "?";
+                boolean skinPresent = false;
+                String textureName = "?";
+                if (doll instanceof net.minecraft.client.player.AbstractClientPlayer player) {
+                    net.minecraft.resources.ResourceLocation textureId = player.getSkin().texture();
+                    textureName = String.valueOf(textureId);
+                    skinPresent = Minecraft.getInstance().getTextureManager().getTexture(textureId, null) != null;
+                    skinName = String.valueOf(player.getSkin().model());
+                }
+                FlashbackInventoryPlus.LOGGER.info(
+                        "[FlashbackInventory+] doll entity={} recorded={} invisible={} spectator={}"
+                                + " skin={} texture={} textureLoaded={} type={}",
+                        doll.getClass().getSimpleName(), doll != viewer, doll.isInvisible(),
+                        doll.isSpectator(), skinName, textureName, skinPresent,
+                        net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(doll.getType()));
+            }
         } catch (Throwable t) {
             FlashbackInventoryPlus.LOGGER.warn("[FlashbackInventory+] doll diagnostics failed", t);
         }
     }
 
     /**
-     * Repaints the inventory paper doll using the <em>recorded</em> player entity.
-     *
-     * <p>Vanilla ({@code InventoryScreen.renderBg}) calls
-     * {@code renderEntityInInventoryFollowsMouse(..., this.minecraft.player)}. In a replay
-     * {@code minecraft.player} is the flight-control stand-in the viewer rides along in, and its
-     * skin comes from the replay's rebuilt player data - when that data is empty the model is drawn
-     * with a black texture, which is exactly the "dead black corner" being reported.</p>
-     *
-     * <p>We re-run the very same vanilla routine (same bounding box, same scale, same
-     * mouse-following rotation maths, so the doll keeps facing the recorded cursor) but with the
-     * recorded player entity, which carries the skin stored in the replay file. Drawn immediately
-     * after the vanilla pass at the identical spot, so it covers the black silhouette pixel for pixel
-     * and is invisible when the original was fine.</p>
+     * One line per rebuilt screen that says how the recorded coordinate space was mapped onto the
+     * window: recorded GUI size, current GUI size and the resulting scale. Everything 2D is drawn in
+     * the recorded space and then scaled by this factor, so a 4K export of a 1080p recording runs with
+     * a factor of 2 - and anything that ends up the wrong size or in the wrong corner can be compared
+     * against these three numbers instead of guessed at.
      */
-    /**
-     * Called from a mixin right after {@code AbstractContainerScreen.render} has drawn the
-     * background, so the doll sits exactly where vanilla would have put it: under the slot items,
-     * the labels and the hovered item's tooltip.
-     *
-     * <p>No-op unless we are the ones driving this screen (i.e. a replay with FIP: ON).</p>
-     */
-    public static void paintRecordedDoll(GuiGraphics graphics,
-                                         net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen,
-                                         int mouseX, int mouseY) {
-        GuiState state = paintingState;
-        if (state == null) {
+    private static void logLayoutProbe(net.minecraft.client.gui.screens.Screen screen, GuiState state,
+                                       int recordedW, int recordedH, int currentW, int currentH, double scale) {
+        String key = state.screenClass + "#" + state.sessionStartTick + "@" + recordedW + "x" + recordedH
+                + "->" + currentW + "x" + currentH;
+        if (key.equals(layoutProbeKey)) {
             return;
         }
+        layoutProbeKey = key;
         try {
-            drawDollFromRecordedPlayer(graphics, screen, state, mouseX, mouseY);
+            int leftPos = -1;
+            int topPos = -1;
+            if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container) {
+                leftPos = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) container)
+                        .flashbackinventoryplus$leftPos();
+                topPos = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) container)
+                        .flashbackinventoryplus$topPos();
+            }
+            FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] layout: screen={} recorded={}x{} current={}x{} scale={}"
+                            + " leftPos={} topPos={}",
+                    simpleName(state.screenClass), recordedW, recordedH, currentW, currentH,
+                    String.format(java.util.Locale.ROOT, "%.3f", scale), leftPos, topPos);
         } catch (Throwable t) {
-            logOnce("doll: " + t, t);
+            logOnce("layout probe: " + t, t);
         }
     }
 
-    private static void drawDollFromRecordedPlayer(GuiGraphics graphics,
-                                                   Screen screen,
-                                                   GuiState state,
-                                                   int mouseX, int mouseY) {
-        if (!(screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen inventory)) {
+    /**
+     * The entity the paper doll should be drawn with: the <em>recorded</em> player, not the viewer.
+     *
+     * <p>Vanilla {@code InventoryScreen.renderBg} ends with
+     * {@code renderEntityInInventoryFollowsMouse(..., this.minecraft.player)}. In a replay
+     * {@code minecraft.player} is the flight-control stand-in the viewer rides along in, so the doll
+     * came out with the stand-in's (often texture-less) appearance. The recorded player entity lives
+     * in the replay level and carries the skin stored in the recording.</p>
+     *
+     * <p>Called from a {@code @Redirect} on that single vanilla call, so exactly one model is drawn
+     * per frame. The previous version painted a second doll at the tail of {@code renderBg}: two
+     * overlapping models with different head rotations - harmless with the vanilla renderer, but
+     * Entity Model Features made the second head visible, which is the "head twitching left and
+     * right" that only appeared with that mod installed.</p>
+     *
+     * @param fallback the entity vanilla was about to draw; used when nothing recorded is available
+     */
+    public static net.minecraft.world.entity.LivingEntity recordedDoll(
+            net.minecraft.world.entity.LivingEntity fallback) {
+        try {
+            net.minecraft.world.entity.LivingEntity doll = dollEntity();
+            if (doll == null) {
+                return fallback;
+            }
+            // A replay viewer is a flying spectator stand-in, and Flashback also keeps the recorded
+            // player invisible while it is "not really there". Vanilla's doll renderer honours that
+            // flag, so the doll came out as nothing at all - that is the "paper doll is not visible"
+            // half of the report. Hide nothing while drawing it, then put the flag back.
+            if (doll.isInvisible()) {
+                doll.setInvisible(false);
+                if (dollUnhidden != doll) {
+                    if (dollUnhidden != null) {
+                        restoreDollVisibility();
+                    }
+                    dollUnhidden = doll;
+                }
+            }
+            return doll;
+        } catch (Throwable t) {
+            logOnce("doll entity: " + t, t);
+            return fallback;
+        }
+    }
+
+    /**
+     * Draws the paper doll through vanilla's own helper, but with the animation anchors prepared.
+     *
+     * <p>Vanilla sets the doll's angles to follow the mouse and then restores them, so a renderer
+     * that reads only {@code yRot}/{@code yHeadRot} (the vanilla player renderer) looks fine. Entity
+     * Model Features does not: it interpolates body and head yaw between the {@code ...O} anchor of
+     * the previous frame and the current value using the partial tick. Vanilla restores
+     * {@code yBodyRot}, {@code yRot} and the head angles but never touches
+     * {@code yBodyRotO}/{@code yRotO}/{@code xRotO}, so those three kept the <em>recorded</em> values
+     * while the current values jumped to "facing the mouse" - every frame EMF blended between two
+     * completely different yaws and the head visibly twitched left and right. With the vanilla
+     * renderer nothing reads those fields, which is why the bug only appeared with the model mod.</p>
+     *
+     * <p>So: write all eight rotation fields as one consistent set before the call (anchor == current,
+     * nothing to interpolate) and put the originals back afterwards, because vanilla only restores
+     * the five fields it knows about and the doll entity is also the world entity of the recording.</p>
+     */
+    public static void renderDollAt(GuiGraphics graphics, int x0, int y0, int x1, int y1, int size,
+                                    float yOffset, float mouseX, float mouseY,
+                                    net.minecraft.world.entity.LivingEntity doll) {
+        if (doll == null) {
             return;
         }
+        float savedBodyRot = doll.yBodyRot;
+        float savedBodyRotO = doll.yBodyRotO;
+        float savedHeadRot = doll.yHeadRot;
+        float savedHeadRotO = doll.yHeadRotO;
+        float savedYRot = doll.getYRot();
+        float savedYRotO = doll.yRotO;
+        float savedXRot = doll.getXRot();
+        float savedXRotO = doll.xRotO;
+        try {
+            float centerX = (x0 + x1) / 2.0f;
+            float centerY = (y0 + y1) / 2.0f;
+            float angleX = (float) Math.atan((centerX - mouseX) / 40.0f);
+            float angleY = (float) Math.atan((centerY - mouseY) / 40.0f);
+            float bodyRot = 180.0f + angleX * 20.0f;
+            float yRot = 180.0f + angleX * 40.0f;
+            float xRot = -angleY * 20.0f;
+            doll.yBodyRot = bodyRot;
+            doll.yBodyRotO = bodyRot;
+            doll.setYRot(yRot);
+            doll.yRotO = yRot;
+            doll.setXRot(xRot);
+            doll.xRotO = xRot;
+            doll.yHeadRot = yRot;
+            doll.yHeadRotO = yRot;
+            net.minecraft.client.gui.screens.inventory.InventoryScreen.renderEntityInInventoryFollowsMouse(
+                    graphics, x0, y0, x1, y1, size, yOffset, mouseX, mouseY, doll);
+        } catch (Throwable t) {
+            logOnce("doll render: " + t, t);
+        } finally {
+            doll.yBodyRot = savedBodyRot;
+            doll.yBodyRotO = savedBodyRotO;
+            doll.yHeadRot = savedHeadRot;
+            doll.yHeadRotO = savedHeadRotO;
+            doll.setYRot(savedYRot);
+            doll.yRotO = savedYRotO;
+            doll.setXRot(savedXRot);
+            doll.xRotO = savedXRotO;
+        }
+    }
+
+    /** Puts the invisibility flag back on the entity the doll borrowed this frame. */
+    private static void restoreDollVisibility() {
+        net.minecraft.world.entity.LivingEntity doll = dollUnhidden;
+        dollUnhidden = null;
+        if (doll == null) {
+            return;
+        }
+        try {
+            doll.setInvisible(true);
+        } catch (Throwable ignored) {
+            // entity gone with the replay
+        }
+    }
+
+    /**
+     * The recorded player entity, or the viewer when the recording does not name one. Read-only: the
+     * visibility fix lives in {@link #recordedDoll}, which is the only place that hands the entity to
+     * vanilla's renderer.
+     */
+    private static net.minecraft.world.entity.LivingEntity dollEntity() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
-            return;
+            return null;
         }
         Player camera = cameraPlayer(minecraft);
         UUID recorded = camera == null
                 ? null
                 : ReplayGuiStore.resolvedGuiUuid(camera.getUUID(), minecraft.level.dimension());
-        Player doll = null;
         if (recorded != null) {
             for (Player candidate : minecraft.level.players()) {
                 if (candidate.getUUID().equals(recorded)) {
-                    doll = candidate;
-                    break;
+                    return candidate;
                 }
             }
         }
-        if (doll == null) {
-            doll = minecraft.player;
-        }
-        if (doll == null) {
+        return minecraft.player;
+    }
+
+    /**
+     * Fallback path: repaints the doll after {@code renderBg} when the {@code @Redirect} on
+     * {@code renderEntityInInventoryFollowsMouse} did not fire (another mod replaced that call, or a
+     * Minecraft update moved it). Only used when nothing was drawn through the redirect, so the double
+     * model never comes back.
+     */
+    public static void paintRecordedDoll(GuiGraphics graphics,
+                                         net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen,
+                                         int mouseX, int mouseY) {
+        GuiState state = paintingState;
+        if (state == null || !(screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen inventory)) {
             return;
         }
-        int left = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) inventory)
-                .flashbackinventoryplus$leftPos();
-        int top = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) inventory)
-                .flashbackinventoryplus$topPos();
-        net.minecraft.client.gui.screens.inventory.InventoryScreen.renderEntityInInventoryFollowsMouse(
-                graphics, left + 26, top + 8, left + 75, top + 78, 30, 0.0625f,
-                (float) mouseX, (float) mouseY, doll);
+        try {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.level == null) {
+                return;
+            }
+            net.minecraft.world.entity.LivingEntity doll = recordedDoll(minecraft.player);
+            if (doll == null) {
+                return;
+            }
+            int left = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) inventory)
+                    .flashbackinventoryplus$leftPos();
+            int top = ((com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) inventory)
+                    .flashbackinventoryplus$topPos();
+            renderDollAt(graphics, left + 26, top + 8, left + 75, top + 78, 30, 0.0625f,
+                    (float) mouseX, (float) mouseY, doll);
+        } catch (Throwable t) {
+            logOnce("doll: " + t, t);
+        }
+    }
+
+    /**
+     * True when the recorded screen class is vanilla's death screen. Compared through the class
+     * object, never through a name literal: the recorded string is the runtime (intermediary) name
+     * such as {@code net.minecraft.class_418}, and only {@code DeathScreen.class} is remapped to it.
+     */
+    public static boolean isDeathScreenClass(String className) {
+        if (className == null || className.isEmpty()) {
+            return false;
+        }
+        try {
+            return Class.forName(className) == net.minecraft.client.gui.screens.DeathScreen.class;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static String simpleName(String className) {
@@ -901,7 +1713,17 @@ public final class ReplayGuiController {
         screen = null;
         menu = null;
         screenKey = "";
+        RealScreenHost.close();
         boundSession = -1;
         lastLoggedFailure = null;
+        dollLoggedKey = "";
+        layoutProbeKey = "";
+        dragHoldSlots = new int[0];
+        dragAnimationSlots = new int[0];
+        lastDragLive = null;
+        lastLocalSoundTick = Integer.MIN_VALUE;
+        VANILLA_LOCAL_AT.clear();
+        restoreDollVisibility();
+        com.flashbackinventoryplus.keyframe.PerspectiveMode.clearOverride();
     }
 }

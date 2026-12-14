@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.flashbackinventoryplus.mixin.iris",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "IrisHandRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

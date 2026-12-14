@@ -8,7 +8,7 @@ import net.minecraft.network.chat.Component;
 
 /**
  * The replay's death screen: the vanilla {@link DeathScreen} itself, so the look is exactly the real
- * one - red vignette, "你死了！", the recorded death message, the score line and the two buttons.
+ * one - red vignette, the death title, the recorded death message, the score line and the buttons.
  *
  * <p>Two things are swapped out, because this screen is painted inside a replay rather than opened as
  * the current screen:</p>
@@ -47,7 +47,7 @@ public class ReplayDeathScreen extends DeathScreen {
      * Vanilla's own layout, then the vanilla buttons are made inert.
      *
      * <p>{@code super.init()} has to run: it is the method that fills {@code deathScore} (the
-     * "分数：N" line) and builds the buttons. Skipping it - as an earlier version did - left
+     * the localised "Score: N" line) and builds the buttons. Skipping it - as an earlier version did - left
      * {@code deathScore} null, and {@code DeathScreen.render} then threw
      * {@code NullPointerException} inside the HUD pass every single frame, which is why the replay
      * showed no death screen at all.</p>
