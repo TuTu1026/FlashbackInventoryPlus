@@ -51,9 +51,16 @@ public final class GuiState {
             this.imageHeight = frame.imageHeight;
             this.slots = new ArrayList<>(frame.slots);
             this.offers = new ArrayList<>(frame.offers);
+            // The click that opened the screen rides on the frame before it, and a keyframe replaces
+            // the whole field map. Carry the click across the keyframe, otherwise it is dropped at
+            // exactly the moment the screen it created becomes current.
+            FieldEntry carriedClick = this.fields.get("screen.__click");
             this.fields = new LinkedHashMap<>();
             for (FieldEntry f : frame.fields) {
                 this.fields.put(f.path(), f);
+            }
+            if (carriedClick != null && !this.fields.containsKey("screen.__click")) {
+                this.fields.put("screen.__click", carriedClick);
             }
             // A periodic keyframe is not a new session: only a different screen class (or the very
             // first keyframe of a freshly reconstructed state) starts one. Without this every 40-tick

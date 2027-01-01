@@ -1,5 +1,6 @@
 package com.flashbackinventoryplus.mixin;
 
+import com.flashbackinventoryplus.record.ClickTrace;
 import com.flashbackinventoryplus.record.InputCapture;
 import com.flashbackinventoryplus.replay.InputLock;
 import com.flashbackinventoryplus.replay.ReplayGuiController;
@@ -41,6 +42,18 @@ public class MouseMixin {
                 }
             }
             ci.cancel();
+            return;
+        }
+        // Recording: a click is the only trace a screen built from live client data leaves behind.
+        // It is taken here, at the raw input, because Screen does not implement mouseClicked itself -
+        // each screen and each widget list does it in its own way, and some never call a screen method
+        // at all. The raw press is the one point every click passes through.
+        if (action == 1) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen != null) {
+                double[] gui = scaledMouse(mc);
+                ClickTrace.note(mc.screen.getClass().getName(), gui[0], gui[1], button);
+            }
         }
     }
 

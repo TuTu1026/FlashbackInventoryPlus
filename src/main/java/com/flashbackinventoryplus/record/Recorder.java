@@ -482,6 +482,17 @@ public final class Recorder {
         captureHorseAttachments(currentMenu(player, screen), capturedFields);
         captureBookView(screen, capturedFields);
         captureRecipeBook(screen, capturedFields);
+        // The click that opened (or re-opened) whatever is on screen now. A mod screen whose contents
+        // are computed from the client-side index cannot be rebuilt from fields; this is the only
+        // trace that lets the replay ask the mod to build it again.
+        String click = ClickTrace.poll();
+        if (click != null) {
+            capturedFields.add(new FieldEntry("screen.__click", FieldEntry.STRING,
+                    tickCounter + "|" + click));
+            com.flashbackinventoryplus.FlashbackInventoryPlus.LOGGER.info(
+                    "[FlashbackInventory+] attached click {} to tick {} on {}", click, tickCounter,
+                    screen.getClass().getName());
+        }
 
         // A drag-split sweep rides along as a synthetic field: the replay needs the order in which the
         // slots were touched, which is not derivable from any slot contents.

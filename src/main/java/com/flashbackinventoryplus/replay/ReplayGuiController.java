@@ -410,7 +410,6 @@ public final class ReplayGuiController {
             // a mod screen only ever shows its frozen first frame - open animations and anything that
             // guards on "am I the current screen" never run.
             RealScreenHost.enter(minecraft, screen, tick);
-            com.flashbackinventoryplus.debug.AnimationProbe.tick(minecraft, screen);
             graphics.pose().pushPose();
             try {
                 if (scale != 1.0d) {
@@ -1386,6 +1385,7 @@ public final class ReplayGuiController {
         if (screen == null && key.equals(screenKey)) {
             return;
         }
+        Screen previousScreen = screen;
         ReplayScreenFactory.Built built = ReplayScreenFactory.build(state, viewer);
         screen = built.screen();
         menu = built.menu();
@@ -1394,6 +1394,7 @@ public final class ReplayGuiController {
         boundSession = state.sessionStartTick;
         if (screen == null) {
             logOnce("no screen: " + state.screenClass + " (" + built.note() + ")", null);
+            reproduceByClick(state, previousScreen, minecraft, key);
         } else {
             FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] re-opened {} ({} slot menu) for replay tick {}",
                     screen.getClass().getName(),
@@ -1403,6 +1404,163 @@ public final class ReplayGuiController {
             ReplayScreenFactory.initAuxiliaryComponents(screen, state);
             lastWidth = screen.width;
             lastHeight = screen.height;
+        }
+    }
+
+    /**
+     * Last resort for a screen whose object graph cannot be rebuilt.
+     *
+     * <p>A screen built from data the client computes on the fly (a recipe page above all) has no
+     * recorded fields worth writing: the constructor wants the mod's own managers, and the content is
+     * recomputed from them anyway. What was recorded is the click that opened it. So the previous
+     * screen - which did rebuild - gets that click delivered to it, the mod builds its own screen, and
+     * the result is adopted only if it is the class the recording says it should be.</p>
+     *
+     * <p>A click that lands on a container slot is never delivered: slot clicks mutate the menu, and a
+     * replay must not invent an inventory change. Anything that cannot be measured (a screen that does
+     * not follow the vanilla slot layout) is treated as unsafe and skipped.</p>
+     */
+    private static boolean reproduceByClick(GuiState state, Screen previousScreen, Minecraft minecraft,
+                                            String key) {
+        String target = simpleName(state.screenClass);
+        if (previousScreen == null || minecraft == null) {
+            logOnce("click fallback: no previous screen for " + target, null);
+            return false;
+        }
+        com.flashbackinventoryplus.data.FieldEntry entry = state.fields.get("screen.__click");
+        if (entry == null || entry.value() == null) {
+            logOnce("click fallback: no click recorded for " + target + " (previous "
+                    + previousScreen.getClass().getSimpleName() + ")", null);
+            return false;
+        }
+        FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] click fallback: raw={} target={} previous={} sessionTick={}",
+                entry.value(), state.screenClass, previousScreen.getClass().getName(),
+                state.sessionStartTick);
+        String[] parts = entry.value().split("\\|");
+        if (parts.length < 5) {
+            logOnce("click fallback: malformed click " + entry.value() + " for " + target, null);
+            return false;
+        }
+        int clickTick;
+        int clickX;
+        int clickY;
+        int clickButton;
+        try {
+            clickTick = Integer.parseInt(parts[0]);
+            clickX = Integer.parseInt(parts[2]);
+            clickY = Integer.parseInt(parts[3]);
+            clickButton = Integer.parseInt(parts[4]);
+        } catch (NumberFormatException e) {
+            logOnce("click fallback: unparsable click " + entry.value() + " for " + target, null);
+            return false;
+        }
+        String clickClass = parts[1];
+        String previousClass = previousScreen.getClass().getName();
+        if (!clickClass.equals(previousClass)) {
+            logOnce("click fallback: click was on " + clickClass + ", previous screen is "
+                    + previousClass + " (" + target + ")", null);
+            return false;
+        }
+        // A click from a different moment is not the cause of this screen.
+        if (clickTick > state.sessionStartTick + 5 || clickTick < state.sessionStartTick - 40) {
+            logOnce("click fallback: click tick " + clickTick + " does not match session "
+                    + state.sessionStartTick + " (" + target + ")", null);
+            return false;
+        }
+        if (previousScreen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container
+                && clicksSlot(container, clickX, clickY)) {
+            logOnce("click fallback: " + clickX + "," + clickY + " is on a slot of "
+                    + previousClass + ", not delivered (" + target + ")", null);
+            return false;
+        }
+        if (minecraft.screen != previousScreen) {
+            logOnce("click fallback: minecraft.screen is "
+                    + (minecraft.screen == null ? "<null>" : minecraft.screen.getClass().getName())
+                    + ", not the previous screen, delivering anyway (" + target + ")", null);
+        }
+        // A click is only meaningful together with where the pointer was: widgets and mod overlays
+        // track hover on move, and several handlers check "is the mouse over me" before acting.
+        try {
+            previousScreen.mouseMoved(clickX, clickY);
+        } catch (Throwable ignored) {
+            // a screen that rejects the move must not stop the click
+        }
+        boolean handled;
+        try {
+            handled = previousScreen.mouseClicked(clickX, clickY, clickButton);
+        } catch (Throwable t) {
+            logOnce("click fallback: " + previousClass + " threw on click " + t, t);
+            return false;
+        }
+        Screen opened = minecraft.screen;
+        if (opened == null || opened == previousScreen) {
+            logOnce("click fallback: click at " + clickX + "," + clickY + " on " + previousClass
+                    + " opened nothing (handled=" + handled + ", " + target + ", widgets="
+                    + describeChildren(previousScreen) + ")", null);
+            return false;
+        }
+        if (!opened.getClass().getName().equals(state.screenClass)) {
+            logOnce("click fallback: click opened " + opened.getClass().getName()
+                    + ", expected " + state.screenClass, null);
+            return false;
+        }
+        screen = opened;
+        menu = null;
+        screenKey = key;
+        boundSession = state.sessionStartTick;
+        RealScreenHost.adopt(opened);
+        FlashbackInventoryPlus.LOGGER.info(
+                "[FlashbackInventory+] reproduced {} from the recorded click at tick {}",
+                state.screenClass, clickTick);
+        return true;
+    }
+
+    /**
+     * Lists the widgets a screen actually has, so a click that opened nothing can be explained:
+     * a mod that never added its buttons to the rebuilt screen looks exactly like a click that missed.
+     */
+    private static String describeChildren(Screen screen) {
+        try {
+            java.util.List<? extends net.minecraft.client.gui.components.events.GuiEventListener> children =
+                    screen.children();
+            StringBuilder sb = new StringBuilder();
+            sb.append(children.size());
+            int shown = 0;
+            for (net.minecraft.client.gui.components.events.GuiEventListener child : children) {
+                if (shown++ >= 12) {
+                    sb.append(", ...");
+                    break;
+                }
+                sb.append(", ").append(child.getClass().getSimpleName());
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "<unavailable>";
+        }
+    }
+
+    /** True when the point sits on a slot of the vanilla 18x18 grid, or the layout is unknown. */
+    private static boolean clicksSlot(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container,
+                                      int x, int y) {
+        try {
+            com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor accessor =
+                    (com.flashbackinventoryplus.mixin.AbstractContainerScreenAccessor) container;
+            int left = accessor.flashbackinventoryplus$leftPos();
+            int top = accessor.flashbackinventoryplus$topPos();
+            for (net.minecraft.world.inventory.Slot slot : container.getMenu().slots) {
+                if (!slot.isActive()) {
+                    continue;
+                }
+                int sx = left + slot.x;
+                int sy = top + slot.y;
+                if (x >= sx - 1 && x < sx + 17 && y >= sy - 1 && y < sy + 17) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            // A screen that does not follow the vanilla layout cannot be judged safe.
+            return true;
         }
     }
 

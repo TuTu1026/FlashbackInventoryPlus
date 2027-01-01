@@ -104,6 +104,25 @@ public final class RealScreenHost {
         }
     }
 
+    /**
+     * Takes over a screen that a mod opened for us.
+     *
+     * <p>Used when the recorded click is delivered to the previous screen and the mod itself builds
+     * the next one: the mod has already called {@code setScreen}, so the field is correct and calling
+     * {@code setScreen} again would run {@code removed()}/{@code added()}/{@code init()} a second time
+     * over a screen that is already fully built. Only the bookkeeping changes here.</p>
+     */
+    public static void adopt(Screen screen) {
+        if (screen == null) {
+            return;
+        }
+        hosted = screen;
+        previous = null;
+        lastHandTick = Integer.MIN_VALUE;
+        FlashbackInventoryPlus.LOGGER.info("[FlashbackInventory+] adopted mod screen: {} id={}",
+                screen.getClass().getName(), System.identityHashCode(screen));
+    }
+
     /** Restores {@code minecraft.screen} when the recording closes the screen (or FIP goes off). */
     public static void close() {
         Screen dying = hosted;

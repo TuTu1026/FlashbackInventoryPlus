@@ -53,8 +53,19 @@ public class KeyboardMixin {
 
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true, require = 0)
     private void flashbackinventoryplus$charTyped(long window, int codepoint, int modifiers, CallbackInfo ci) {
-        if (InputLock.isLocked() && !FlashbackInventoryPlus.syntheticKey()) {
-            ci.cancel();
+        if (!InputLock.isLocked() || FlashbackInventoryPlus.syntheticKey()) {
+            return;
         }
+        // Text lives behind this method, not behind keyPress: cancelling it without forwarding left
+        // every text field in a rebuilt screen (search boxes above all) permanently empty.
+        net.minecraft.client.gui.screens.Screen rebuilt = ReplayGuiController.replayScreen();
+        if (rebuilt != null && ReplayGuiController.isForwardingInput()) {
+            try {
+                rebuilt.charTyped((char) codepoint, modifiers);
+            } catch (Throwable ignored) {
+                // a screen that rejects a character must not break the lock
+            }
+        }
+        ci.cancel();
     }
 }
